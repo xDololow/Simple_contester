@@ -83,7 +83,7 @@ docker compose down
 | `MARIADB_ROOT_PASSWORD` | `root` | Root-пароль MariaDB. |
 | `BACKEND_PORT` | `8001` | Порт backend на хосте. |
 | `FRONTEND_PORT` | `5173` | Порт frontend на хосте. |
-| `VITE_API_BASE` | `http://localhost:8001` | URL API для frontend. |
+| `VITE_API_BASE` | пусто | Адрес API в браузере. Пустое значение вызывает API на том же хосте, что и сайт. |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Разрешенные browser origins для API. `*` разрешает любой origin, `https://*.example.com` — маска. |
 | `CORS_ORIGIN_REGEX` | пусто | Необязательное Python-регулярное выражение для заголовка `Origin`. |
 | `FRONTEND_ALLOWED_HOSTS` | `*` | Домены, на которые отвечает Vite. `*` разрешает любой домен. |

@@ -48,7 +48,8 @@ services:
   frontend:
     build: ./frontend
     environment:
-      VITE_API_BASE: ${VITE_API_BASE:-http://localhost:8001}
+      VITE_API_BASE: ${VITE_API_BASE:-}
+      VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:-http://backend:8000}
       FRONTEND_ALLOWED_HOSTS: ${FRONTEND_ALLOWED_HOSTS:-*}
     ports:
       - "${FRONTEND_PORT:-5173}:5173"

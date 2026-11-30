@@ -19,7 +19,9 @@ def parse_cors_rules(origins: str, origin_regex: str = "") -> tuple[list[str], s
             continue
         exact.append(origin)
     extra = origin_regex.strip()
-    if extra:
+    if extra in {"*", ".*"}:
+        allow_any = True
+    elif extra:
         re.compile(extra)
         patterns.append(f"(?:{extra})")
     if allow_any:

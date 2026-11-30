@@ -27,11 +27,40 @@ def test_star_allows_any_origin() -> None:
 
     assert origins == []
     assert pattern == ".*"
+    assert parse_cors_rules("http://localhost:5173", "*") == ([], ".*")
 
 
 def test_invalid_origin_regex_is_rejected() -> None:
     with pytest.raises(re.error):
         parse_cors_rules("http://localhost:5173", "[")
+
+
+def test_star_reflects_the_requesting_origin() -> None:
+    origins, pattern = parse_cors_rules("*")
+    app = FastAPI()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_origin_regex=pattern,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.post("/api/auth/login")
+    def login() -> dict[str, str]:
+        return {"access_token": "token"}
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/auth/login",
+        headers={"Origin": "https://contest.example"},
+        json={"username": "admin", "password": "admin"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "https://contest.example"
+    assert response.headers["access-control-allow-origin"] != "*"
 
 
 def test_configured_rules_allow_loopback_and_custom_domains() -> None:

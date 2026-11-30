@@ -1,6 +1,9 @@
 import type { ApiClient } from "../types";
 
-export const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
+const configuredApiBase = import.meta.env.VITE_API_BASE;
+export const API_BASE = !configuredApiBase || configuredApiBase === "auto"
+  ? ""
+  : configuredApiBase.replace(/\/$/, "");
 
 export function createApiClient(token: string): ApiClient {
   return async (path, init = {}) => {
