@@ -84,7 +84,9 @@ docker compose down
 | `BACKEND_PORT` | `8001` | Порт backend на хосте. |
 | `FRONTEND_PORT` | `5173` | Порт frontend на хосте. |
 | `VITE_API_BASE` | `http://localhost:8001` | URL API для frontend. |
-| `CORS_ORIGINS` | `http://localhost:5173` | Разрешенные browser origins для API. |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Разрешенные browser origins для API. `*` разрешает любой origin, `https://*.example.com` — маска. |
+| `CORS_ORIGIN_REGEX` | пусто | Необязательное Python-регулярное выражение для заголовка `Origin`. |
+| `FRONTEND_ALLOWED_HOSTS` | `*` | Домены, на которые отвечает Vite. `*` разрешает любой домен. |
 | `SITE_TIMEZONE` | `Asia/Krasnoyarsk` | IANA timezone для отображения и выбора времени в интерфейсе. |
 | `DATABASE_URL` | `mysql+pymysql://contestant:contestant@mariadb:3306/simple_contester` | URL базы для backend и judger внутри Docker. |
 | `JWT_SECRET` | `change-me-in-production` | Секрет подписи JWT. Обязательно заменить. |

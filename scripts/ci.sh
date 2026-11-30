@@ -67,6 +67,7 @@ check_backend() {
   docker_run_repo "$BACKEND_IMAGE" -m pytest \
     -o cache_dir=/tmp/simple-contester-pytest-cache \
     tests/test_admin_stats.py \
+    tests/test_cors_config.py \
     tests/test_auth_import.py \
     tests/test_contest_submissions_scoreboard.py \
     tests/test_scoring_modes_comparison.py \

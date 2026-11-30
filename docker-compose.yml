@@ -26,7 +26,8 @@ services:
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-1440}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173}}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-}
       SITE_TIMEZONE: ${SITE_TIMEZONE:-Asia/Krasnoyarsk}
       LOGIN_RATE_LIMIT_ENABLED: ${LOGIN_RATE_LIMIT_ENABLED:-true}
       LOGIN_RATE_LIMIT_ATTEMPTS: ${LOGIN_RATE_LIMIT_ATTEMPTS:-8}
@@ -48,6 +49,7 @@ services:
     build: ./frontend
     environment:
       VITE_API_BASE: ${VITE_API_BASE:-http://localhost:8001}
+      FRONTEND_ALLOWED_HOSTS: ${FRONTEND_ALLOWED_HOSTS:-*}
     ports:
       - "${FRONTEND_PORT:-5173}:5173"
     depends_on:

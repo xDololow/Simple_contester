@@ -81,7 +81,8 @@ First-run checklist:
 - Replace `JWT_SECRET`, `ADMIN_PASSWORD`, `MARIADB_PASSWORD`,
   `MARIADB_ROOT_PASSWORD`, `BACKUP_DB_PASSWORD`, and `RESTORE_DB_PASSWORD`.
 - Set `VITE_API_BASE` to the public HTTPS API origin and `CORS_ORIGINS` to the
-  exact browser origins that should call the API.
+  browser origins that should call the API. Use `*` to allow any origin, a glob
+  such as `https://*.example.com`, or `CORS_ORIGIN_REGEX` for a Python regex.
 - Run `bash scripts/check-env.sh .env` and treat warnings as deployment blockers.
 - Start the stack, confirm `docker compose ps` shows healthy `mariadb`,
   `backend`, and `judger`, then log in and change or rotate the bootstrap admin
@@ -373,7 +374,9 @@ Compose reads `.env` automatically. Start from `.env.example`; the defaults keep
 | `BACKEND_PORT` | `8001` | Host port mapped to backend container port `8000`. |
 | `FRONTEND_PORT` | `5173` | Host port mapped to Vite container port `5173`. |
 | `VITE_API_BASE` | `http://localhost:8001` | API URL compiled into the Vite frontend. Update this when `BACKEND_PORT` changes. |
-| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated backend CORS origins. Update this when `FRONTEND_PORT` changes. |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated browser origins allowed to call the API. `*` allows any origin. `*` inside an origin is a glob, for example `https://*.example.com`. |
+| `CORS_ORIGIN_REGEX` | empty | Optional Python regex matched against the full `Origin` header. |
+| `FRONTEND_ALLOWED_HOSTS` | `*` | Hosts the Vite server may answer. `*` allows any domain; a comma-separated list restricts it. A leading dot allows that domain and its subdomains. |
 | `SITE_TIMEZONE` | `Asia/Krasnoyarsk` | IANA timezone used by the UI for date display and `datetime-local` form conversion. |
 | `DATABASE_URL` | `mysql+pymysql://contestant:contestant@mariadb:3306/simple_contester` | SQLAlchemy URL used by backend and judger inside Docker. |
 | `JWT_SECRET` | `change-me-in-production` | Token signing secret. Change outside local demo. |
