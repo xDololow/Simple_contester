@@ -13,7 +13,7 @@ export function Login({
 }) {
   const { t } = useI18n();
   const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin");
+  const [password, setPassword] = useState("");
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
