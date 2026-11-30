@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import type { ApiClient, AppConfig, Flash, User } from "../types";
 import { DEFAULT_SITE_TIMEZONE, browserTimeZone, emptyFlash, errorText } from "../utils/format";
 import { Login } from "./Login";
+import { ParticipantHome } from "./participant/ParticipantHome";
 import { Workspace } from "./Workspace";
 
 type Theme = "light" | "dark";
@@ -77,14 +78,18 @@ export function App() {
           </span>
         </div>
         <div className="topbar-actions">
-          <button type="button" onClick={() => setSidebarHidden((value) => !value)}>{sidebarHidden ? t("layout.showSidebar") : t("layout.hideSidebar")}</button>
+          {me.role !== "participant" && <button type="button" onClick={() => setSidebarHidden((value) => !value)}>{sidebarHidden ? t("layout.showSidebar") : t("layout.hideSidebar")}</button>}
           <button type="button" onClick={() => setTheme((value) => value === "dark" ? "light" : "dark")}>{theme === "dark" ? t("theme.light") : t("theme.dark")}</button>
           <LanguageSwitcher />
           <AccountPanel api={api} me={me} siteTimezone={siteTimezone} detectedTimezone={detectedTimezone} onUserChanged={setMe} />
           <button onClick={clearToken}>{t("login.logout")}</button>
         </div>
       </header>
-      <Workspace api={api} me={me} token={token} siteTimezone={effectiveTimezone} sidebarHidden={sidebarHidden} />
+      {me.role === "participant" ? (
+        <ParticipantHome api={api} me={me} token={token} siteTimezone={effectiveTimezone} />
+      ) : (
+        <Workspace api={api} me={me} token={token} siteTimezone={effectiveTimezone} sidebarHidden={sidebarHidden} />
+      )}
     </main>
   );
 }

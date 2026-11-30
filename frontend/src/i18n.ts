@@ -127,6 +127,7 @@ const dictionaries: Record<UiLanguage, Dictionary> = {
     "contest.teamIds": "ID допущенных команд",
     "contest.teamsAvailable": "Доступные команды: {teams}",
     "duration.daysClock": "{days} д {time}",
+    "error.contestOutsideWindow": "Соревнование вне доступного окна",
     "duration.daysHours": "{days} д {hours} ч",
     "duration.hoursMinutes": "{hours} ч {minutes} мин",
     "duration.minutes": "{minutes} мин",
@@ -189,6 +190,15 @@ const dictionaries: Record<UiLanguage, Dictionary> = {
     "nav.noContests": "Соревнований пока нет",
     "nav.participantWorkspace": "Участник",
     "nav.workspace": "Рабочая область",
+    "player.available": "Доступные соревнования",
+    "player.backToContests": "К соревнованиям",
+    "player.backToProblems": "К задачам",
+    "player.mySubmissions": "Мои посылки",
+    "player.openProblems": "Задачи",
+    "player.pickContest": "Выберите соревнование, затем откройте задачу",
+    "player.questions": "Вопросы",
+    "player.solve": "Решать",
+    "player.standings": "Таблица",
     "role.admin": "администратор",
     "role.moderator": "модератор",
     "role.participant": "участник",
@@ -576,6 +586,7 @@ const dictionaries: Record<UiLanguage, Dictionary> = {
     "contest.teamIds": "Allowed team IDs",
     "contest.teamsAvailable": "Available teams: {teams}",
     "duration.daysClock": "{days}d {time}",
+    "error.contestOutsideWindow": "Contest is outside the available window",
     "duration.daysHours": "{days}d {hours}h",
     "duration.hoursMinutes": "{hours}h {minutes}m",
     "duration.minutes": "{minutes}m",
@@ -638,6 +649,15 @@ const dictionaries: Record<UiLanguage, Dictionary> = {
     "nav.noContests": "No contests yet",
     "nav.participantWorkspace": "Participant",
     "nav.workspace": "Workspace",
+    "player.available": "Available contests",
+    "player.backToContests": "Back to contests",
+    "player.backToProblems": "Back to problems",
+    "player.mySubmissions": "My submissions",
+    "player.openProblems": "Problems",
+    "player.pickContest": "Pick a contest, then open a problem",
+    "player.questions": "Questions",
+    "player.solve": "Solve",
+    "player.standings": "Standings",
     "role.admin": "admin",
     "role.moderator": "moderator",
     "role.participant": "participant",
@@ -919,6 +939,16 @@ const I18nContext = createContext<I18nValue | null>(null);
 function readLanguage(): UiLanguage {
   if (typeof localStorage === "undefined") return "ru";
   return localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "ru";
+}
+
+const API_ERROR_KEYS: Record<string, string> = {
+  "Contest is outside the available window": "error.contestOutsideWindow"
+};
+
+export function translateApiError(t: (key: string, vars?: Vars) => string, error: unknown) {
+  const text = error instanceof Error ? error.message : "Request failed";
+  const key = API_ERROR_KEYS[text];
+  return key ? t(key) : text;
 }
 
 function interpolate(value: string, vars?: Vars) {

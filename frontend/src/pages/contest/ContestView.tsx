@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { API_BASE } from "../../api/client";
 import { CodeEditor } from "../../components/CodeEditor";
 import { FlashMessage, Header, SubmissionDetailView } from "../../components/shared";
-import { useI18n } from "../../i18n";
+import { translateApiError, useI18n } from "../../i18n";
 import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, Language, ParticipantContest, ScoreboardRow, Submission, SubmissionDetail, Task, User } from "../../types";
 import { emptyFlash, errorText, formatDate, formatScore, parseApiDate, verdictClass } from "../../utils/format";
 
@@ -257,7 +257,7 @@ export function ContestView({ api, contest, me, token, siteTimezone }: { api: Ap
       setParticipantWindow(nextWindow);
       await refresh();
     } catch (error) {
-      setFlash({ kind: "error", text: errorText(error) });
+      setFlash({ kind: "error", text: translateApiError(t, error) });
     }
   }
 
@@ -598,7 +598,7 @@ function StartAttemptPanel({ contest, onStart }: { contest: Contest; onStart: ()
   );
 }
 
-function TaskStatement({ task }: { task: Task }) {
+export function TaskStatement({ task }: { task: Task }) {
   const { t } = useI18n();
   return (
     <article className="task-statement">
@@ -624,7 +624,7 @@ function TaskStatement({ task }: { task: Task }) {
   );
 }
 
-function SubmitBox({ api, contestId, task, onSubmitted }: { api: ApiClient; contestId: number; task: Task; onSubmitted: () => void }) {
+export function SubmitBox({ api, contestId, task, onSubmitted }: { api: ApiClient; contestId: number; task: Task; onSubmitted: () => void }) {
   const { t } = useI18n();
   const [language, setLanguageState] = useState<Language>(() => readStoredLanguage(contestId, task.id));
   const [sourceCode, setSourceCode] = useState(() => readDraft(contestId, task.id, readStoredLanguage(contestId, task.id)));
@@ -658,7 +658,7 @@ function SubmitBox({ api, contestId, task, onSubmitted }: { api: ApiClient; cont
       setMessage(t("submission.submitted"));
       onSubmitted();
     } catch (error) {
-      setMessage(errorText(error));
+      setMessage(translateApiError(t, error));
     }
   }
 
@@ -794,7 +794,7 @@ function buildTaskProgress(tasks: Task[], submissions: Submission[]): Record<num
   return progress;
 }
 
-function ClarificationsBox({
+export function ClarificationsBox({
   api,
   contestId,
   tasks,
