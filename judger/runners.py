@@ -356,7 +356,7 @@ def run_compile(command: list[str], cwd: Path, env: dict[str, str]) -> subproces
 
 
 def copy_run_workspace(build_dir: Path) -> tempfile.TemporaryDirectory[str]:
-    run_tmp = tempfile.TemporaryDirectory(prefix="simple-contester-run-")
+    run_tmp = tempfile.TemporaryDirectory(prefix="simple-contester-run-", dir=build_dir.parent)
     run_dir = Path(run_tmp.name)
     for child in build_dir.iterdir():
         target = run_dir / child.name
@@ -656,6 +656,7 @@ def build_docker_run_command(
         "--rm",
         "--name",
         container_name,
+        "--interactive",
         "--network",
         "none",
         "--read-only",

@@ -103,6 +103,7 @@ export type ParticipantContest = {
 };
 
 export type Task = {
+  has_checker?: boolean;
   id: number;
   contest_id?: number | null;
   contest_ids: number[];

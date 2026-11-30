@@ -258,6 +258,7 @@ class Task(Base):
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
     points: Mapped[float] = mapped_column(Float, default=100.0)
+    checker_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     partial_scoring: Mapped[bool] = mapped_column(Boolean, default=False)
 
     contests: Mapped[list[ContestTask]] = relationship(back_populates="task", cascade="all, delete-orphan")
@@ -280,6 +281,7 @@ class TaskVersion(Base):
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
     points: Mapped[float] = mapped_column(Float, default=100.0)
+    checker_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     partial_scoring: Mapped[bool] = mapped_column(Boolean, default=False)
     tests_snapshot: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)

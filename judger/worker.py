@@ -26,6 +26,7 @@ from runners import (
     copy_run_workspace,
     create_runner,
     env_for_workdir,
+    isolated_env,
     run_program,
 )
 
@@ -264,6 +265,27 @@ def normalize_output(value: str) -> str:
     return "\n".join(line.rstrip() for line in value.strip().splitlines()).strip()
 
 
+def answer_matches(source: str | None, case: dict, output: str) -> bool:
+    if source is None:
+        return normalize_output(output) == normalize_output(case["output_data"])
+    packet = {"input": case["input_data"], "expected": case["output_data"], "output": output}
+    limits = Limits(time_limit_ms=5000, memory_limit_mb=256)
+    with tempfile.TemporaryDirectory(prefix="checker-", dir=submission_work_root()) as tmp:
+        directory = Path(tmp)
+        (directory / "checker.py").write_text(source, encoding="utf-8")
+        result = run_program(
+            ["python3", "-I", "checker.py"], json.dumps(packet, ensure_ascii=False),
+            cwd=directory, limits=limits, env=isolated_env(directory),
+            address_space_limit_bytes=limits.memory_bytes,
+        )
+    if result.verdict != VERDICT_ACCEPTED:
+        raise RuntimeError(f"Checker failed on test {case['id']}: {result.verdict}")
+    decision = result.stdout.strip()
+    if decision not in {"OK", "WA"}:
+        raise RuntimeError(f"Checker returned an invalid verdict on test {case['id']}")
+    return decision == "OK"
+
+
 def acquire_submission() -> dict | None:
     claim_token = uuid.uuid4().hex
     claimed_at = utc_now()
@@ -281,6 +303,8 @@ def acquire_submission() -> dict | None:
                        COALESCE(task_versions.memory_limit_mb, tasks.memory_limit_mb) AS memory_limit_mb,
                        COALESCE(task_versions.points, tasks.points) AS points,
                        COALESCE(task_versions.partial_scoring, tasks.partial_scoring) AS partial_scoring,
+                       CASE WHEN task_versions.id IS NULL THEN tasks.checker_source
+                            ELSE task_versions.checker_source END AS checker_source,
                        task_versions.tests_snapshot AS tests_snapshot
                 FROM submissions
                 JOIN tasks ON tasks.id = submissions.task_id
@@ -638,7 +662,7 @@ def judge(submission: dict) -> None:
                 )
             if run_result.verdict != VERDICT_ACCEPTED:
                 verdict = run_result.verdict
-            elif normalize_output(run_result.stdout) != normalize_output(case["output_data"]):
+            elif not answer_matches(submission.get("checker_source"), case, run_result.stdout):
                 verdict = VERDICT_WRONG_ANSWER
             else:
                 verdict = VERDICT_ACCEPTED

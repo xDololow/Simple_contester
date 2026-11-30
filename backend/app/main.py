@@ -117,7 +117,7 @@ from .schemas import (
 )
 
 
-PACKAGE_FORMAT_VERSION = 2
+PACKAGE_FORMAT_VERSION = 3
 PACKAGE_MAX_FILES = 500
 PACKAGE_MAX_TOTAL_BYTES = 20 * 1024 * 1024
 PACKAGE_MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -641,6 +641,7 @@ def to_task_out(task: Task) -> TaskOut:
         memory_limit_mb=task.memory_limit_mb,
         points=task.points,
         partial_scoring=task.partial_scoring,
+        has_checker=task.checker_source is not None,
         test_count=len(task.tests),
     )
 
@@ -677,6 +678,7 @@ def task_snapshot_payload(task: Task) -> dict[str, object]:
         "time_limit_ms": task.time_limit_ms,
         "memory_limit_mb": task.memory_limit_mb,
         "points": float(task.points),
+        "checker_source": task.checker_source,
         "partial_scoring": bool(task.partial_scoring),
         "tests_snapshot": json.dumps(task_tests_snapshot(task), sort_keys=True, separators=(",", ":")),
     }
@@ -692,6 +694,7 @@ def version_snapshot_payload(version: TaskVersion) -> dict[str, object]:
         "time_limit_ms": version.time_limit_ms,
         "memory_limit_mb": version.memory_limit_mb,
         "points": float(version.points),
+        "checker_source": version.checker_source,
         "partial_scoring": bool(version.partial_scoring),
         "tests_snapshot": version.tests_snapshot,
     }
@@ -1933,6 +1936,18 @@ def parse_package_datetime(value: object, field_name: str) -> datetime:
         raise HTTPException(status_code=400, detail=f"Invalid contest {field_name}") from exc
 
 
+def validate_checker(source: str | None) -> str | None:
+    if source is None:
+        return None
+    if not source.strip() or len(source.encode("utf-8")) > 32768:
+        raise HTTPException(status_code=422, detail="Checker must contain 1 to 32768 bytes of Python source")
+    try:
+        compile(source, "checker.py", "exec")
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid checker: {exc}") from exc
+    return source
+
+
 def disabled_tool_metadata() -> dict[str, object]:
     return {
         "enabled": False,
@@ -1946,7 +1961,7 @@ def disabled_tool_metadata() -> dict[str, object]:
 def task_package_metadata(task: Task, tests: list[TaskTest], package_type: str = "task") -> dict[str, object]:
     return {
         "format": "simple-contester-package",
-        "format_version": PACKAGE_FORMAT_VERSION,
+        "format_version": PACKAGE_FORMAT_VERSION if task.checker_source is not None else 2,
         "type": package_type,
         "task": {
             "title": task.title,
@@ -1960,7 +1975,10 @@ def task_package_metadata(task: Task, tests: list[TaskTest], package_type: str =
             "partial_scoring": task.partial_scoring,
             "scoring_policy": "partial" if task.partial_scoring else "all_or_nothing",
             "language_templates": {},
-            "checker": disabled_tool_metadata(),
+            "checker": (
+                {"enabled": True, "language": "python", "source": "checker.py", "type": "json-stdio-v1"}
+                if task.checker_source is not None else disabled_tool_metadata()
+            ),
             "validator": disabled_tool_metadata(),
             "interactor": disabled_tool_metadata(),
         },
@@ -1980,6 +1998,8 @@ def write_task_package_files(archive: zipfile.ZipFile, prefix: str, task: Task) 
     tests = sorted(task.tests, key=lambda test: test.id)
     archive.writestr(f"{prefix}metadata.json", json.dumps(task_package_metadata(task, tests), ensure_ascii=False, indent=2))
     archive.writestr(f"{prefix}statement.md", task.statement)
+    if task.checker_source is not None:
+        archive.writestr(f"{prefix}checker.py", task.checker_source)
     for index, test in enumerate(tests, start=1):
         name = f"{index:03d}"
         archive.writestr(f"{prefix}tests/{name}.in", test.input_data)
@@ -1999,7 +2019,7 @@ def create_contest_package_zip(contest: Contest) -> bytes:
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         metadata = {
             "format": "simple-contester-package",
-            "format_version": PACKAGE_FORMAT_VERSION,
+            "format_version": PACKAGE_FORMAT_VERSION if any(link.task.checker_source is not None for link in ordered_links) else 2,
             "type": "contest",
             "contest": {
                 "title": contest.title,
@@ -2040,6 +2060,14 @@ def create_task_from_package_metadata(db: Session, metadata: dict, statement: st
             ["title", "input_format", "output_format", "samples", "time_limit_ms", "memory_limit_mb", "points", "partial_scoring"],
             "task",
         )
+    checker_source = None
+    checker = task_data.get("checker") or {}
+    if not isinstance(checker, dict):
+        raise HTTPException(status_code=400, detail="Invalid checker metadata")
+    if checker.get("enabled"):
+        if (checker.get("language"), checker.get("type"), checker.get("source")) != ("python", "json-stdio-v1", "checker.py"):
+            raise HTTPException(status_code=400, detail="Unsupported checker format")
+        checker_source = validate_checker(decode_package_text(files, f"{prefix}checker.py"))
     title = str(task_data.get("title") or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="Task title is required")
@@ -2057,6 +2085,7 @@ def create_task_from_package_metadata(db: Session, metadata: dict, statement: st
             time_limit_ms=int(task_data.get("time_limit_ms") or 2000),
             memory_limit_mb=int(task_data.get("memory_limit_mb") or 256),
             points=float(task_data.get("points") if task_data.get("points") is not None else 100.0),
+            checker_source=checker_source,
             partial_scoring=bool(task_data.get("partial_scoring", False)),
         )
     except (TypeError, ValueError) as exc:
@@ -2923,6 +2952,7 @@ def create_task(data: TaskCreate, admin: User = Depends(require_admin), db: Sess
         time_limit_ms=data.time_limit_ms,
         memory_limit_mb=data.memory_limit_mb,
         points=data.points,
+        checker_source=validate_checker(data.checker_source),
         partial_scoring=data.partial_scoring,
     )
     db.add(task)
@@ -2977,6 +3007,8 @@ def get_task(task_id: int, db: Session = Depends(get_db), user: User = Depends(g
 def update_task(task_id: int, data: TaskUpdate, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> TaskOut:
     task = get_task_or_404(db, task_id)
     updates = data.model_dump(exclude_unset=True)
+    if "checker_source" in updates:
+        updates["checker_source"] = validate_checker(updates["checker_source"])
     samples = updates.pop("samples", None)
     for key, value in updates.items():
         setattr(task, key, value)

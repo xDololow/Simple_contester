@@ -1996,6 +1996,8 @@ function ContestTableRow({
 }
 
 type TaskFormState = {
+  checker_mode: "text" | "python";
+  checker_file: File | null;
   title: string;
   statement: string;
   input_format: string;
@@ -2016,6 +2018,8 @@ function createEmptyTaskForm(): TaskFormState {
     statement: "",
     input_format: "",
     output_format: "",
+    checker_mode: "text",
+    checker_file: null,
     samples: "[]",
     time_limit_ms: "2000",
     memory_limit_mb: "256",
@@ -2033,6 +2037,8 @@ function taskToForm(task: Task): TaskFormState {
     statement: task.statement,
     input_format: task.input_format,
     output_format: task.output_format,
+    checker_mode: task.has_checker ? "python" : "text",
+    checker_file: null,
     samples: JSON.stringify(task.samples, null, 2),
     time_limit_ms: String(task.time_limit_ms),
     memory_limit_mb: String(task.memory_limit_mb),
@@ -2108,11 +2114,16 @@ function TasksAdmin({ api }: { api: ApiClient }) {
     setFlash(emptyFlash);
     setTestArchiveReport(null);
     try {
+      if (form.checker_file && form.checker_file.size > 32768) {
+        throw new Error(t("checker.tooLarge"));
+      }
       const payload = {
         title: form.title,
         statement: form.statement,
         input_format: form.input_format,
         output_format: form.output_format,
+        ...(form.checker_mode === "text" ? { checker_source: null }
+          : form.checker_file ? { checker_source: new TextDecoder("utf-8", { fatal: true }).decode(await form.checker_file.arrayBuffer()) } : {}),
         samples: JSON.parse(form.samples || "[]"),
         time_limit_ms: Number(form.time_limit_ms),
         memory_limit_mb: Number(form.memory_limit_mb),
@@ -2160,6 +2171,7 @@ function TasksAdmin({ api }: { api: ApiClient }) {
         </div>
         <TaskForm
           form={form}
+          hasChecker={editingTask?.has_checker ?? false}
           mode={editingTask ? "edit" : "create"}
           previewMode={previewMode}
           testArchive={testArchive}
@@ -2200,6 +2212,7 @@ function TasksAdmin({ api }: { api: ApiClient }) {
 }
 
 function TaskForm({
+  hasChecker,
   form,
   mode,
   previewMode,
@@ -2210,6 +2223,7 @@ function TaskForm({
   onCancel,
   onSubmit
 }: {
+  hasChecker: boolean;
   form: TaskFormState;
   mode: "create" | "edit";
   previewMode: "edit" | "preview";
@@ -2240,6 +2254,20 @@ function TaskForm({
           <label>{t("task.memoryMb")}<input type="number" value={form.memory_limit_mb} onChange={(event) => onChange({ ...form, memory_limit_mb: event.target.value })} /></label>
           <label className="inline"><input className="check" type="checkbox" checked={form.partial_scoring} onChange={(event) => onChange({ ...form, partial_scoring: event.target.checked })} /> {t("task.partialScoring")}</label>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>{t("checker.title")}</legend>
+        <select aria-label={t("checker.title")} value={form.checker_mode}
+          onChange={event => onChange({ ...form, checker_mode: event.target.value === "python" ? "python" : "text", checker_file: null })}>
+          <option value="text">{t("checker.text")}</option>
+          <option value="python">{t("checker.python")}</option>
+        </select>
+        {form.checker_mode === "python" && (
+          <label>{hasChecker ? t("checker.replace") : t("checker.upload")}
+            <input type="file" accept=".py" required={!hasChecker}
+              onChange={event => onChange({ ...form, checker_file: event.target.files?.[0] ?? null })} />
+          </label>
+        )}
       </fieldset>
       <fieldset>
         <legend>{t("task.sectionStatement")}</legend>

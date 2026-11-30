@@ -379,6 +379,7 @@ class TaskTestPublicOut(ApiModel):
 
 
 class TaskCreate(ApiModel):
+    checker_source: str | None = Field(default=None, max_length=32768)
     contest_id: int | None = None
     contest_ids: list[int] = Field(default_factory=list)
     title: str = Field(min_length=1, max_length=200)
@@ -394,6 +395,7 @@ class TaskCreate(ApiModel):
 
 
 class TaskUpdate(ApiModel):
+    checker_source: str | None = Field(default=None, max_length=32768)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     statement: str | None = None
     input_format: str | None = None
@@ -406,6 +408,7 @@ class TaskUpdate(ApiModel):
 
 
 class TaskOut(ApiModel):
+    has_checker: bool = False
     id: int
     contest_id: int | None = None
     contest_ids: list[int] = Field(default_factory=list)
