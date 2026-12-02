@@ -143,6 +143,11 @@ app.add_middleware(
 app.include_router(media_router)
 
 
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
 def now_utc() -> datetime:
     return datetime.utcnow()
 
@@ -249,7 +254,7 @@ def score_task_submissions(
     penalty = 0
 
     if mode in {ScoringMode.ioi, ScoringMode.ecoo}:
-        # ECOO can later branch here for per-test-set or grouped task policies.
+        # ECOO uses the judger's grouped score and keeps time-to-first-accept penalty.
         score = max((submission.score for submission in submissions), default=0.0)
     elif mode == ScoringMode.icpc:
         if accepted:
@@ -646,6 +651,8 @@ def to_task_out(task: Task) -> TaskOut:
         points=task.points,
         partial_scoring=task.partial_scoring,
         has_checker=task.checker_source is not None,
+        has_validator=task.validator_source is not None,
+        has_interactor=task.interactor_source is not None,
         test_count=len(task.tests),
     )
 
@@ -667,6 +674,8 @@ def task_tests_snapshot(task: Task) -> list[dict[str, object]]:
             "is_sample": test.is_sample,
             "points": test.points,
             "group_name": test.group_name,
+            "group_min": test.group_min,
+            "group_max_points": test.group_max_points,
         }
         for test in sorted(task.tests, key=lambda item: item.id)
     ]
@@ -683,6 +692,8 @@ def task_snapshot_payload(task: Task) -> dict[str, object]:
         "memory_limit_mb": task.memory_limit_mb,
         "points": float(task.points),
         "checker_source": task.checker_source,
+        "validator_source": task.validator_source,
+        "interactor_source": task.interactor_source,
         "partial_scoring": bool(task.partial_scoring),
         "tests_snapshot": json.dumps(task_tests_snapshot(task), sort_keys=True, separators=(",", ":")),
     }
@@ -699,6 +710,8 @@ def version_snapshot_payload(version: TaskVersion) -> dict[str, object]:
         "memory_limit_mb": version.memory_limit_mb,
         "points": float(version.points),
         "checker_source": version.checker_source,
+        "validator_source": version.validator_source,
+        "interactor_source": version.interactor_source,
         "partial_scoring": bool(version.partial_scoring),
         "tests_snapshot": version.tests_snapshot,
     }
@@ -723,6 +736,42 @@ def create_task_version_if_changed(db: Session, task: Task, user_id: int | None 
     if version not in task.versions:
         task.versions.append(version)
     return version
+
+
+def apply_task_version_snapshot(task: Task, version: TaskVersion) -> None:
+    task.title = version.title
+    task.statement = version.statement
+    task.input_format = version.input_format
+    task.output_format = version.output_format
+    task.samples = version.samples or "[]"
+    task.time_limit_ms = version.time_limit_ms
+    task.memory_limit_mb = version.memory_limit_mb
+    task.points = float(version.points)
+    task.checker_source = version.checker_source
+    task.validator_source = version.validator_source
+    task.interactor_source = version.interactor_source
+    task.partial_scoring = bool(version.partial_scoring)
+    try:
+        snapshot = json.loads(version.tests_snapshot or "[]")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Task version tests snapshot is invalid") from exc
+    if not isinstance(snapshot, list) or any(not isinstance(item, dict) for item in snapshot):
+        raise HTTPException(status_code=400, detail="Task version tests snapshot is invalid")
+    task.tests.clear()
+    for item in snapshot:
+        raw_points = item.get("points")
+        task.tests.append(
+            TaskTest(
+                task_id=task.id,
+                input_data="" if item.get("input_data") is None else str(item.get("input_data")),
+                output_data="" if item.get("output_data") is None else str(item.get("output_data")),
+                is_sample=bool(item.get("is_sample", False)),
+                points=None if raw_points is None else float(raw_points),
+                group_name=normalize_optional_string(item.get("group_name")),
+                group_min=None if item.get("group_min") is None else int(item.get("group_min")),
+                group_max_points=None if item.get("group_max_points") is None else float(item.get("group_max_points")),
+            )
+        )
 
 
 def to_task_version_out(version: TaskVersion) -> TaskVersionOut:
@@ -1940,15 +1989,15 @@ def parse_package_datetime(value: object, field_name: str) -> datetime:
         raise HTTPException(status_code=400, detail=f"Invalid contest {field_name}") from exc
 
 
-def validate_checker(source: str | None) -> str | None:
+def validate_checker(source: str | None, label: str = "Checker") -> str | None:
     if source is None:
         return None
     if not source.strip() or len(source.encode("utf-8")) > 32768:
-        raise HTTPException(status_code=422, detail="Checker must contain 1 to 32768 bytes of Python source")
+        raise HTTPException(status_code=422, detail=f"{label} must contain 1 to 32768 bytes of Python source")
     try:
-        compile(source, "checker.py", "exec")
+        compile(source, f"{label.lower()}.py", "exec")
     except (SyntaxError, ValueError, RecursionError) as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid checker: {exc}") from exc
+        raise HTTPException(status_code=422, detail=f"Invalid {label.lower()}: {exc}") from exc
     return source
 
 
@@ -1962,10 +2011,42 @@ def disabled_tool_metadata() -> dict[str, object]:
     }
 
 
+def problem_tool_metadata(source: str | None, filename: str) -> dict[str, object]:
+    if source is None:
+        return disabled_tool_metadata()
+    return {"enabled": True, "language": "python", "source": filename, "type": "json-stdio-v1"}
+
+
+def task_has_problem_tool(task: Task) -> bool:
+    return task.checker_source is not None or task.validator_source is not None or task.interactor_source is not None
+
+
+def package_format_for_tasks(tasks: list[Task]) -> int:
+    return PACKAGE_FORMAT_VERSION if any(task_has_problem_tool(task) for task in tasks) else 2
+
+
+def load_package_problem_tool(
+    task_data: dict,
+    files: dict[str, bytes],
+    prefix: str,
+    key: str,
+    filename: str,
+    label: str,
+) -> str | None:
+    tool = task_data.get(key) or {}
+    if not isinstance(tool, dict):
+        raise HTTPException(status_code=400, detail=f"Invalid {key} metadata")
+    if not tool.get("enabled"):
+        return None
+    if (tool.get("language"), tool.get("type"), tool.get("source")) != ("python", "json-stdio-v1", filename):
+        raise HTTPException(status_code=400, detail=f"Unsupported {key} format")
+    return validate_checker(decode_package_text(files, f"{prefix}{filename}"), label)
+
+
 def task_package_metadata(task: Task, tests: list[TaskTest], package_type: str = "task") -> dict[str, object]:
     return {
         "format": "simple-contester-package",
-        "format_version": PACKAGE_FORMAT_VERSION if task.checker_source is not None else 2,
+        "format_version": package_format_for_tasks([task]),
         "type": package_type,
         "task": {
             "title": task.title,
@@ -1979,12 +2060,9 @@ def task_package_metadata(task: Task, tests: list[TaskTest], package_type: str =
             "partial_scoring": task.partial_scoring,
             "scoring_policy": "partial" if task.partial_scoring else "all_or_nothing",
             "language_templates": {},
-            "checker": (
-                {"enabled": True, "language": "python", "source": "checker.py", "type": "json-stdio-v1"}
-                if task.checker_source is not None else disabled_tool_metadata()
-            ),
-            "validator": disabled_tool_metadata(),
-            "interactor": disabled_tool_metadata(),
+            "checker": problem_tool_metadata(task.checker_source, "checker.py"),
+            "validator": problem_tool_metadata(task.validator_source, "validator.py"),
+            "interactor": problem_tool_metadata(task.interactor_source, "interactor.py"),
         },
         "tests": [
             {
@@ -1992,6 +2070,8 @@ def task_package_metadata(task: Task, tests: list[TaskTest], package_type: str =
                 "is_sample": test.is_sample,
                 "points": test.points,
                 "group_name": test.group_name,
+                "group_min": test.group_min,
+                "group_max_points": test.group_max_points,
             }
             for index, test in enumerate(tests, start=1)
         ],
@@ -2004,6 +2084,10 @@ def write_task_package_files(archive: zipfile.ZipFile, prefix: str, task: Task) 
     archive.writestr(f"{prefix}statement.md", task.statement)
     if task.checker_source is not None:
         archive.writestr(f"{prefix}checker.py", task.checker_source)
+    if task.validator_source is not None:
+        archive.writestr(f"{prefix}validator.py", task.validator_source)
+    if task.interactor_source is not None:
+        archive.writestr(f"{prefix}interactor.py", task.interactor_source)
     for index, test in enumerate(tests, start=1):
         name = f"{index:03d}"
         archive.writestr(f"{prefix}tests/{name}.in", test.input_data)
@@ -2023,7 +2107,7 @@ def create_contest_package_zip(contest: Contest) -> bytes:
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         metadata = {
             "format": "simple-contester-package",
-            "format_version": PACKAGE_FORMAT_VERSION if any(link.task.checker_source is not None for link in ordered_links) else 2,
+            "format_version": package_format_for_tasks([link.task for link in ordered_links]),
             "type": "contest",
             "contest": {
                 "title": contest.title,
@@ -2064,14 +2148,9 @@ def create_task_from_package_metadata(db: Session, metadata: dict, statement: st
             ["title", "input_format", "output_format", "samples", "time_limit_ms", "memory_limit_mb", "points", "partial_scoring"],
             "task",
         )
-    checker_source = None
-    checker = task_data.get("checker") or {}
-    if not isinstance(checker, dict):
-        raise HTTPException(status_code=400, detail="Invalid checker metadata")
-    if checker.get("enabled"):
-        if (checker.get("language"), checker.get("type"), checker.get("source")) != ("python", "json-stdio-v1", "checker.py"):
-            raise HTTPException(status_code=400, detail="Unsupported checker format")
-        checker_source = validate_checker(decode_package_text(files, f"{prefix}checker.py"))
+    checker_source = load_package_problem_tool(task_data, files, prefix, "checker", "checker.py", "Checker")
+    validator_source = load_package_problem_tool(task_data, files, prefix, "validator", "validator.py", "Validator")
+    interactor_source = load_package_problem_tool(task_data, files, prefix, "interactor", "interactor.py", "Interactor")
     title = str(task_data.get("title") or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="Task title is required")
@@ -2090,6 +2169,8 @@ def create_task_from_package_metadata(db: Session, metadata: dict, statement: st
             memory_limit_mb=int(task_data.get("memory_limit_mb") or 256),
             points=float(task_data.get("points") if task_data.get("points") is not None else 100.0),
             checker_source=checker_source,
+            validator_source=validator_source,
+            interactor_source=interactor_source,
             partial_scoring=bool(task_data.get("partial_scoring", False)),
         )
     except (TypeError, ValueError) as exc:
@@ -2114,12 +2195,28 @@ def create_task_from_package_metadata(db: Session, metadata: dict, statement: st
         output_data = decode_package_text(files, f"{prefix}tests/{name}.out")
         points = item.get("points")
         group_name = item.get("group_name")
+        group_min = item.get("group_min")
+        group_max_points = item.get("group_max_points")
         try:
             test_points = float(points) if points is not None else None
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid test points for {name}") from exc
         if test_points is not None and test_points < 0:
             raise HTTPException(status_code=400, detail=f"Invalid test points for {name}")
+        try:
+            if group_min is None:
+                test_group_min = None
+            elif isinstance(group_min, bool) or (isinstance(group_min, float) and not float(group_min).is_integer()):
+                raise ValueError
+            else:
+                test_group_min = int(group_min)
+            test_group_max_points = None if group_max_points is None else float(group_max_points)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid group bounds for {name}") from exc
+        if test_group_min is not None and test_group_min < 0:
+            raise HTTPException(status_code=400, detail=f"Invalid group bounds for {name}")
+        if test_group_max_points is not None and test_group_max_points < 0:
+            raise HTTPException(status_code=400, detail=f"Invalid group bounds for {name}")
         db.add(
             TaskTest(
                 task_id=task.id,
@@ -2128,6 +2225,8 @@ def create_task_from_package_metadata(db: Session, metadata: dict, statement: st
                 is_sample=bool(item.get("is_sample", False)),
                 points=test_points,
                 group_name=normalize_optional_string(group_name),
+                group_min=test_group_min,
+                group_max_points=test_group_max_points,
             )
         )
         created_tests += 1
@@ -2957,6 +3056,8 @@ def create_task(data: TaskCreate, admin: User = Depends(require_admin), db: Sess
         memory_limit_mb=data.memory_limit_mb,
         points=data.points,
         checker_source=validate_checker(data.checker_source),
+        validator_source=validate_checker(data.validator_source, "Validator"),
+        interactor_source=validate_checker(data.interactor_source, "Interactor"),
         partial_scoring=data.partial_scoring,
     )
     db.add(task)
@@ -2971,6 +3072,8 @@ def create_task(data: TaskCreate, admin: User = Depends(require_admin), db: Sess
                 is_sample=test.is_sample,
                 points=test.points,
                 group_name=normalize_optional_string(test.group_name),
+                group_min=test.group_min,
+                group_max_points=test.group_max_points,
             )
         )
     create_task_version_if_changed(db, task, admin.id)
@@ -3011,8 +3114,13 @@ def get_task(task_id: int, db: Session = Depends(get_db), user: User = Depends(g
 def update_task(task_id: int, data: TaskUpdate, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> TaskOut:
     task = get_task_or_404(db, task_id)
     updates = data.model_dump(exclude_unset=True)
-    if "checker_source" in updates:
-        updates["checker_source"] = validate_checker(updates["checker_source"])
+    for key, label in (
+        ("checker_source", "Checker"),
+        ("validator_source", "Validator"),
+        ("interactor_source", "Interactor"),
+    ):
+        if key in updates:
+            updates[key] = validate_checker(updates[key], label)
     samples = updates.pop("samples", None)
     for key, value in updates.items():
         setattr(task, key, value)
@@ -3043,6 +3151,23 @@ def get_task_version(
     if version is None:
         raise HTTPException(status_code=404, detail="Task version not found")
     return to_task_version_out(version)
+
+
+@app.post("/api/tasks/{task_id}/versions/{version_id}/restore", response_model=TaskOut)
+def restore_task_version(
+    task_id: int,
+    version_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> TaskOut:
+    task = get_task_or_404(db, task_id)
+    version = db.scalar(select(TaskVersion).where(TaskVersion.task_id == task_id, TaskVersion.id == version_id))
+    if version is None:
+        raise HTTPException(status_code=404, detail="Task version not found")
+    apply_task_version_snapshot(task, version)
+    create_task_version_if_changed(db, task, admin.id)
+    db.commit()
+    return to_task_out(get_task_or_404(db, task_id))
 
 
 @app.delete("/api/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -3086,6 +3211,8 @@ def create_task_test(
         is_sample=data.is_sample,
         points=data.points,
         group_name=normalize_optional_string(data.group_name),
+        group_min=data.group_min,
+        group_max_points=data.group_max_points,
     )
     db.add(test)
     create_task_version_if_changed(db, task, _.id)
@@ -3431,6 +3558,36 @@ def contest_events_fingerprint(db: Session, contest_id: int) -> str:
     )
 
 
+def frozen_pending_counts(
+    db: Session,
+    contest: Contest,
+    owner_column: Any,
+    owner_ids: list[int],
+) -> dict[tuple[int, int], int]:
+    """Count submissions at or after freeze, keyed by (owner_id, task_id).
+
+    Scoring still uses only created_at < freeze. Pending is display-only and
+    must not change solved, attempts, score, or penalty.
+    """
+    freeze_at = contest.scoreboard_freeze_at
+    if freeze_at is None or not owner_ids:
+        return {}
+    rows = db.execute(
+        select(owner_column, Submission.task_id, func.count())
+        .where(
+            Submission.contest_id == contest.id,
+            owner_column.in_(owner_ids),
+            Submission.created_at >= freeze_at,
+        )
+        .group_by(owner_column, Submission.task_id)
+    ).all()
+    return {
+        (int(owner_id), int(task_id)): int(count)
+        for owner_id, task_id, count in rows
+        if owner_id is not None
+    }
+
+
 @app.get("/api/contests/{contest_id}/scoreboard", response_model=list[ScoreboardRow])
 def scoreboard(contest_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[ScoreboardRow]:
     contest = get_contest_or_404(db, contest_id)
@@ -3461,10 +3618,12 @@ def scoreboard(contest_id: int, db: Session = Depends(get_db), user: User = Depe
         teams_by_id = {team.id: team for team in [*assigned_teams, *registered_teams]}
         teams = sorted(teams_by_id.values(), key=lambda team: team.name)
         team_ids = [team.id for team in teams]
+        frozen = is_scoreboard_frozen_for_user(contest, user, db=db)
         submission_stmt = select(Submission).where(Submission.contest_id == contest_id).order_by(Submission.created_at)
-        if is_scoreboard_frozen_for_user(contest, user, db=db):
+        if frozen:
             submission_stmt = submission_stmt.where(Submission.created_at < contest.scoreboard_freeze_at)
         submissions = db.scalars(submission_stmt.where(Submission.team_id.in_(team_ids))).all() if team_ids else []
+        pending_counts = frozen_pending_counts(db, contest, Submission.team_id, team_ids) if frozen else {}
 
         rows: list[ScoreboardRow] = []
         for team in teams:
@@ -3476,7 +3635,7 @@ def scoreboard(contest_id: int, db: Session = Depends(get_db), user: User = Depe
                 task_score, task_penalty, cell = score_task_submissions(contest, task, task_submissions, contest.starts_at, scoring_mode)
                 score += task_score
                 penalty += task_penalty
-                cells.append(cell)
+                cells.append(cell.model_copy(update={"pending": pending_counts.get((team.id, task.id), 0)}))
             rows.append(
                 ScoreboardRow(
                     user_id=team.id,
@@ -3511,14 +3670,16 @@ def scoreboard(contest_id: int, db: Session = Depends(get_db), user: User = Depe
         user_stmt = user_stmt.where(User.id.in_(participant_ids))
     users = db.scalars(user_stmt).all()
     user_ids = [participant.id for participant in users]
+    frozen = is_scoreboard_frozen_for_user(contest, user, db=db)
     submission_stmt = select(Submission).where(Submission.contest_id == contest_id).order_by(Submission.created_at)
-    if is_scoreboard_frozen_for_user(contest, user, db=db):
+    if frozen:
         submission_stmt = submission_stmt.where(Submission.created_at < contest.scoreboard_freeze_at)
     if user_ids:
         submission_stmt = submission_stmt.where(Submission.user_id.in_(user_ids))
         submissions = db.scalars(submission_stmt).all()
     else:
         submissions = []
+    pending_counts = frozen_pending_counts(db, contest, Submission.user_id, user_ids) if frozen else {}
 
     rows: list[ScoreboardRow] = []
     for participant in users:
@@ -3532,7 +3693,7 @@ def scoreboard(contest_id: int, db: Session = Depends(get_db), user: User = Depe
             task_score, task_penalty, cell = score_task_submissions(contest, task, task_submissions, base, scoring_mode)
             score += task_score
             penalty += task_penalty
-            cells.append(cell)
+            cells.append(cell.model_copy(update={"pending": pending_counts.get((participant.id, task.id), 0)}))
         rows.append(
             ScoreboardRow(
                 user_id=participant.id,

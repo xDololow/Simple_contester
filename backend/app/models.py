@@ -259,6 +259,8 @@ class Task(Base):
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
     points: Mapped[float] = mapped_column(Float, default=100.0)
     checker_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    validator_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interactor_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     partial_scoring: Mapped[bool] = mapped_column(Boolean, default=False)
 
     contests: Mapped[list[ContestTask]] = relationship(back_populates="task", cascade="all, delete-orphan")
@@ -282,6 +284,8 @@ class TaskVersion(Base):
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
     points: Mapped[float] = mapped_column(Float, default=100.0)
     checker_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    validator_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interactor_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     partial_scoring: Mapped[bool] = mapped_column(Boolean, default=False)
     tests_snapshot: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
@@ -300,6 +304,8 @@ class TaskTest(Base):
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
     points: Mapped[float | None] = mapped_column(Float, nullable=True)
     group_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    group_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    group_max_points: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     task: Mapped[Task] = relationship(back_populates="tests")
 

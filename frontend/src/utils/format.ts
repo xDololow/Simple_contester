@@ -67,6 +67,14 @@ export function formatScore(value: number) {
   return value.toFixed(2);
 }
 
+export function formatScoreboardCell(cell: { solved: boolean; attempts: number; pending?: number }) {
+  const pending = cell.pending ?? 0;
+  if (pending > 0 && cell.solved) return "+?";
+  if (pending > 0 && !cell.attempts) return "?";
+  const mark = cell.solved ? `+${cell.attempts > 1 ? cell.attempts - 1 : ""}` : cell.attempts ? `-${cell.attempts}` : "";
+  return pending > 0 ? `${mark}?` : mark;
+}
+
 export function toLocalInputValue(value: string, timeZone = DEFAULT_SITE_TIMEZONE) {
   const date = parseApiDate(value);
   if (Number.isNaN(date.getTime())) return "";

@@ -6,7 +6,7 @@ import { MarkdownContent } from "../../components/Markdown";
 import { FlashMessage, Header, SubmissionDetailView } from "../../components/shared";
 import { translateApiError, useI18n } from "../../i18n";
 import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, Language, ParticipantContest, ScoreboardRow, Submission, SubmissionDetail, Task, User } from "../../types";
-import { emptyFlash, errorText, formatDate, formatScore, parseApiDate, verdictClass } from "../../utils/format";
+import { emptyFlash, errorText, formatDate, formatScore, formatScoreboardCell, parseApiDate, verdictClass } from "../../utils/format";
 
 type ContestTab = "overview" | "tasks" | "submissions" | "scoreboard" | "clarifications";
 
@@ -420,7 +420,7 @@ export function ContestView({ api, contest, me, token, siteTimezone }: { api: Ap
                       <td>{contest.participation_mode === "team" ? row.team_name || row.display_name : row.display_name}</td>
                       <td>{formatScore(row.score)}</td>
                       <td>{row.penalty}</td>
-                      {row.cells.map((cell) => <td key={cell.task_id}>{cell.solved ? `+${cell.attempts > 1 ? cell.attempts - 1 : ""}` : cell.attempts ? `-${cell.attempts}` : ""}</td>)}
+                      {row.cells.map((cell) => <td key={cell.task_id}>{formatScoreboardCell(cell)}</td>)}
                     </tr>
                   ))}
                 </tbody>

@@ -535,6 +535,25 @@ p {
   box-shadow: 0 18px 45px var(--shadow);
 }
 
+.tool-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-controls select {
+  flex: 1;
+}
+
+.tool-help-example {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  white-space: pre-wrap;
+}
+
 .scoring-help-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

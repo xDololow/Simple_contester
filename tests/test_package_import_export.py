@@ -47,8 +47,8 @@ def test_task_package_export_contains_metadata_statement_and_tests(
     assert metadata["task"]["validator"]["enabled"] is False
     assert metadata["task"]["interactor"]["enabled"] is False
     assert metadata["tests"] == [
-        {"name": "001", "is_sample": True, "points": None, "group_name": None},
-        {"name": "002", "is_sample": False, "points": 40.0, "group_name": "hidden"},
+        {"name": "001", "is_sample": True, "points": None, "group_name": None, "group_min": None, "group_max_points": None},
+        {"name": "002", "is_sample": False, "points": 40.0, "group_name": "hidden", "group_min": None, "group_max_points": None},
     ]
     assert files["statement.md"].decode("utf-8") == "Read two integers and print their sum."
     assert files["tests/001.in"].decode("utf-8") == "2 3\n"

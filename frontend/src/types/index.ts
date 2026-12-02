@@ -104,6 +104,8 @@ export type ParticipantContest = {
 
 export type Task = {
   has_checker?: boolean;
+  has_validator?: boolean;
+  has_interactor?: boolean;
   id: number;
   contest_id?: number | null;
   contest_ids: number[];
@@ -147,6 +149,8 @@ export type TaskTest = {
   is_sample: boolean;
   points: number | null;
   group_name: string | null;
+  group_min: number | null;
+  group_max_points: number | null;
 };
 
 export type Submission = {
@@ -190,7 +194,7 @@ export type ScoreboardRow = {
   team_name?: string | null;
   score: number;
   penalty: number;
-  cells: Array<{ task_id: number; attempts: number; solved: boolean; solved_at_minutes: number | null }>;
+  cells: Array<{ task_id: number; attempts: number; solved: boolean; solved_at_minutes: number | null; pending: number }>;
 };
 
 export type ContestLiveEvent = {

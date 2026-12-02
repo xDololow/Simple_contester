@@ -3,7 +3,7 @@ import { API_BASE } from "../../api/client";
 import { MarkdownEditor } from "../../components/Markdown";
 import { FlashMessage, Header, SubmissionDetailView } from "../../components/shared";
 import { useI18n } from "../../i18n";
-import type { AdminStats, AdminUserPresence, ApiClient, Clarification, ClarificationStatus, ClarificationVisibility, Contest, ContestRegistration, ContestStatus, Flash, ImportReport, JudgerEvent, JudgerWorker, PackageImportReport, ParticipantContestTime, ParticipationMode, Role, ScoringMode, ScoreboardVisibility, Submission, SubmissionDetail, Task, TaskTest, Team, TestArchiveImportReport, TimeMode, User } from "../../types";
+import type { AdminStats, AdminUserPresence, ApiClient, Clarification, ClarificationStatus, ClarificationVisibility, Contest, ContestRegistration, ContestStatus, Flash, ImportReport, JudgerEvent, JudgerWorker, PackageImportReport, ParticipantContestTime, ParticipationMode, Role, ScoringMode, ScoreboardVisibility, Submission, SubmissionDetail, Task, TaskTest, TaskVersion, Team, TestArchiveImportReport, TimeMode, User } from "../../types";
 import { emptyFlash, errorText, formatDate, formatScore, fromLocalInputValue, toLocalInputValue, verdictClass } from "../../utils/format";
 
 type AdminTab = "status" | "users" | "import" | "teams" | "contests" | "tasks" | "packages" | "tests" | "submissions" | "clarifications";
@@ -29,7 +29,7 @@ export function AdminDashboard({ api, token, me, reloadContests, siteTimezone }:
         {tab === "import" && <ImportUsersAdmin api={api} token={token} />}
         {tab === "teams" && <TeamsAdmin api={api} siteTimezone={siteTimezone} />}
         {tab === "contests" && <ContestsAdmin api={api} onChanged={reloadContests} siteTimezone={siteTimezone} canCreate={!isModerator} />}
-        {tab === "tasks" && <TasksAdmin api={api} />}
+        {tab === "tasks" && <TasksAdmin api={api} siteTimezone={siteTimezone} />}
         {tab === "packages" && <PackagesAdmin api={api} token={token} onChanged={reloadContests} />}
         {tab === "tests" && <TestsAdmin api={api} />}
         {tab === "submissions" && <SubmissionsAdmin api={api} siteTimezone={siteTimezone} canRejudge={!isModerator} />}
@@ -1996,9 +1996,15 @@ function ContestTableRow({
   );
 }
 
+type ToolMode = "text" | "python";
+
 type TaskFormState = {
-  checker_mode: "text" | "python";
+  checker_mode: ToolMode;
   checker_file: File | null;
+  validator_mode: ToolMode;
+  validator_file: File | null;
+  interactor_mode: ToolMode;
+  interactor_file: File | null;
   title: string;
   statement: string;
   input_format: string;
@@ -2021,6 +2027,10 @@ function createEmptyTaskForm(): TaskFormState {
     output_format: "",
     checker_mode: "text",
     checker_file: null,
+    validator_mode: "text",
+    validator_file: null,
+    interactor_mode: "text",
+    interactor_file: null,
     samples: "[]",
     time_limit_ms: "2000",
     memory_limit_mb: "256",
@@ -2040,6 +2050,10 @@ function taskToForm(task: Task): TaskFormState {
     output_format: task.output_format,
     checker_mode: task.has_checker ? "python" : "text",
     checker_file: null,
+    validator_mode: task.has_validator ? "python" : "text",
+    validator_file: null,
+    interactor_mode: task.has_interactor ? "python" : "text",
+    interactor_file: null,
     samples: JSON.stringify(task.samples, null, 2),
     time_limit_ms: String(task.time_limit_ms),
     memory_limit_mb: String(task.memory_limit_mb),
@@ -2051,9 +2065,11 @@ function taskToForm(task: Task): TaskFormState {
   };
 }
 
-function TasksAdmin({ api }: { api: ApiClient }) {
+function TasksAdmin({ api, siteTimezone }: { api: ApiClient; siteTimezone: string }) {
   const { t } = useI18n();
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [versions, setVersions] = useState<TaskVersion[]>([]);
+  const [restoringVersionId, setRestoringVersionId] = useState<number | null>(null);
   const [flash, setFlash] = useState<Flash>(emptyFlash);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"list" | "form">("list");
@@ -2084,6 +2100,25 @@ function TasksAdmin({ api }: { api: ApiClient }) {
 
   useEffect(() => { load().catch((error) => setFlash({ kind: "error", text: errorText(error) })); }, [load]);
 
+  const editingTaskId = editingTask?.id ?? null;
+  useEffect(() => {
+    if (view !== "form" || editingTaskId === null) {
+      setVersions([]);
+      return;
+    }
+    let cancelled = false;
+    api<TaskVersion[]>(`/api/tasks/${editingTaskId}/versions`)
+      .then((items) => {
+        if (!cancelled) setVersions(items);
+      })
+      .catch((error) => {
+        if (!cancelled) setFlash({ kind: "error", text: errorText(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, editingTaskId, view]);
+
   function resetTaskForm() {
     setEditingTask(null);
     setForm(createEmptyTaskForm());
@@ -2111,16 +2146,17 @@ function TasksAdmin({ api }: { api: ApiClient }) {
     setFlash(emptyFlash);
     setTestArchiveReport(null);
     try {
-      if (form.checker_file && form.checker_file.size > 32768) {
-        throw new Error(t("checker.tooLarge"));
-      }
+      const checkerSource = await readToolSource(form.checker_mode, form.checker_file, t("checker.tooLarge"));
+      const validatorSource = await readToolSource(form.validator_mode, form.validator_file, t("validator.tooLarge"));
+      const interactorSource = await readToolSource(form.interactor_mode, form.interactor_file, t("interactor.tooLarge"));
       const payload = {
         title: form.title,
         statement: form.statement,
         input_format: form.input_format,
         output_format: form.output_format,
-        ...(form.checker_mode === "text" ? { checker_source: null }
-          : form.checker_file ? { checker_source: new TextDecoder("utf-8", { fatal: true }).decode(await form.checker_file.arrayBuffer()) } : {}),
+        ...(checkerSource !== undefined ? { checker_source: checkerSource } : {}),
+        ...(validatorSource !== undefined ? { validator_source: validatorSource } : {}),
+        ...(interactorSource !== undefined ? { interactor_source: interactorSource } : {}),
         samples: JSON.parse(form.samples || "[]"),
         time_limit_ms: Number(form.time_limit_ms),
         memory_limit_mb: Number(form.memory_limit_mb),
@@ -2148,6 +2184,27 @@ function TasksAdmin({ api }: { api: ApiClient }) {
     }
   }
 
+  async function restoreVersion(version: TaskVersion) {
+    if (!editingTask || restoringVersionId !== null) return;
+    setRestoringVersionId(version.id);
+    setFlash(emptyFlash);
+    try {
+      const restored = await api<Task>(`/api/tasks/${editingTask.id}/versions/${version.id}/restore`, { method: "POST" });
+      setEditingTask(restored);
+      setForm(taskToForm(restored));
+      const [nextVersions] = await Promise.all([
+        api<TaskVersion[]>(`/api/tasks/${restored.id}/versions`),
+        load()
+      ]);
+      setVersions(nextVersions);
+      setFlash({ kind: "ok", text: t("task.restored") });
+    } catch (error) {
+      setFlash({ kind: "error", text: errorText(error) });
+    } finally {
+      setRestoringVersionId(null);
+    }
+  }
+
   async function deleteTask(task: Task) {
     if (!window.confirm(t("task.deleteConfirm", { name: task.title }))) return;
     setFlash(emptyFlash);
@@ -2169,6 +2226,12 @@ function TasksAdmin({ api }: { api: ApiClient }) {
         <TaskForm
           form={form}
           hasChecker={editingTask?.has_checker ?? false}
+          hasValidator={editingTask?.has_validator ?? false}
+          hasInteractor={editingTask?.has_interactor ?? false}
+          restoringVersionId={restoringVersionId}
+          siteTimezone={siteTimezone}
+          versions={versions}
+          onRestore={restoreVersion}
           mode={editingTask ? "edit" : "create"}
           testArchive={testArchive}
           onChange={setForm}
@@ -2206,21 +2269,111 @@ function TasksAdmin({ api }: { api: ApiClient }) {
   );
 }
 
+async function readToolSource(mode: ToolMode, file: File | null, tooLarge: string): Promise<string | null | undefined> {
+  if (mode === "text") return null;
+  if (!file) return undefined;
+  if (file.size > 32768) throw new Error(tooLarge);
+  return new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+}
+
+function ProblemToolFields({
+  tool,
+  title,
+  mode,
+  hasExisting,
+  offLabel,
+  onLabel,
+  uploadLabel,
+  replaceLabel,
+  onModeChange,
+  onFileChange
+}: {
+  tool: "checker" | "validator" | "interactor";
+  title: string;
+  mode: ToolMode;
+  hasExisting: boolean;
+  offLabel: string;
+  onLabel: string;
+  uploadLabel: string;
+  replaceLabel: string;
+  onModeChange: (mode: ToolMode) => void;
+  onFileChange: (file: File | null) => void;
+}) {
+  const { t } = useI18n();
+  const [helpOpen, setHelpOpen] = useState(false);
+  return (
+    <fieldset>
+      <legend>{title}</legend>
+      <div className="tool-controls">
+        <select aria-label={title} value={mode} onChange={(event) => onModeChange(event.target.value === "python" ? "python" : "text")}>
+          <option value="text">{offLabel}</option>
+          <option value="python">{onLabel}</option>
+        </select>
+        <button type="button" onClick={() => setHelpOpen(true)}>{t("tool.helpOpen")}</button>
+      </div>
+      {mode === "python" && (
+        <label>{hasExisting ? replaceLabel : uploadLabel}
+          <input type="file" accept=".py" required={!hasExisting} onChange={(event) => onFileChange(event.target.files?.[0] ?? null)} />
+        </label>
+      )}
+      {helpOpen && <ToolHelpModal tool={tool} title={title} onClose={() => setHelpOpen(false)} />}
+    </fieldset>
+  );
+}
+
+function ToolHelpModal({ tool, title, onClose }: { tool: "checker" | "validator" | "interactor"; title: string; onClose: () => void }) {
+  const { t } = useI18n();
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <div className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="tool-help-title" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="section-title">
+          <h3 id="tool-help-title">{title}</h3>
+          <button type="button" onClick={onClose}>{t("common.close")}</button>
+        </div>
+        <p>{t(`tool.${tool}.role`)}</p>
+        <p>{t("tool.helpContract")}</p>
+        <p>{t("tool.helpVerdict")}</p>
+        <p className="muted">{t("tool.helpFile")}</p>
+        <pre className="tool-help-example">{t("tool.helpExample")}</pre>
+      </div>
+    </div>
+  );
+}
+
 function TaskForm({
   hasChecker,
+  hasValidator,
+  hasInteractor,
   form,
   mode,
+  restoringVersionId,
+  siteTimezone,
   testArchive,
+  versions,
   onChange,
+  onRestore,
   onTestArchiveChange,
   onCancel,
   onSubmit
 }: {
   hasChecker: boolean;
+  hasValidator: boolean;
+  hasInteractor: boolean;
   form: TaskFormState;
   mode: "create" | "edit";
+  restoringVersionId: number | null;
+  siteTimezone: string;
   testArchive: File | null;
+  versions: TaskVersion[];
   onChange: React.Dispatch<React.SetStateAction<TaskFormState>>;
+  onRestore: (version: TaskVersion) => void;
   onTestArchiveChange: (file: File | null) => void;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
@@ -2246,20 +2399,65 @@ function TaskForm({
           <label className="inline"><input className="check" type="checkbox" checked={form.partial_scoring} onChange={(event) => onChange({ ...form, partial_scoring: event.target.checked })} /> {t("task.partialScoring")}</label>
         </div>
       </fieldset>
-      <fieldset>
-        <legend>{t("checker.title")}</legend>
-        <select aria-label={t("checker.title")} value={form.checker_mode}
-          onChange={event => onChange({ ...form, checker_mode: event.target.value === "python" ? "python" : "text", checker_file: null })}>
-          <option value="text">{t("checker.text")}</option>
-          <option value="python">{t("checker.python")}</option>
-        </select>
-        {form.checker_mode === "python" && (
-          <label>{hasChecker ? t("checker.replace") : t("checker.upload")}
-            <input type="file" accept=".py" required={!hasChecker}
-              onChange={event => onChange({ ...form, checker_file: event.target.files?.[0] ?? null })} />
-          </label>
-        )}
-      </fieldset>
+      {mode === "edit" && (
+        <fieldset>
+          <legend>{t("task.versions")}</legend>
+          {versions.length ? (
+            <div className="table-wrap">
+              <table>
+                <tbody>
+                  {versions.map((version) => (
+                    <tr key={version.id}>
+                      <td>v{version.version_number}</td>
+                      <td>{version.title}</td>
+                      <td className="muted">{version.created_at ? formatDate(version.created_at, siteTimezone) : "-"}</td>
+                      <td className="row-actions">
+                        <button type="button" disabled={restoringVersionId !== null} onClick={() => onRestore(version)}>{t("task.restore")}</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="muted">{t("common.empty")}</p>}
+        </fieldset>
+      )}
+      <ProblemToolFields
+        tool="checker"
+        title={t("checker.title")}
+        mode={form.checker_mode}
+        hasExisting={hasChecker}
+        offLabel={t("checker.text")}
+        onLabel={t("checker.python")}
+        uploadLabel={t("checker.upload")}
+        replaceLabel={t("checker.replace")}
+        onModeChange={(checker_mode) => onChange({ ...form, checker_mode, checker_file: null })}
+        onFileChange={(checker_file) => onChange({ ...form, checker_file })}
+      />
+      <ProblemToolFields
+        tool="validator"
+        title={t("validator.title")}
+        mode={form.validator_mode}
+        hasExisting={hasValidator}
+        offLabel={t("validator.disabled")}
+        onLabel={t("validator.python")}
+        uploadLabel={t("validator.upload")}
+        replaceLabel={t("validator.replace")}
+        onModeChange={(validator_mode) => onChange({ ...form, validator_mode, validator_file: null })}
+        onFileChange={(validator_file) => onChange({ ...form, validator_file })}
+      />
+      <ProblemToolFields
+        tool="interactor"
+        title={t("interactor.title")}
+        mode={form.interactor_mode}
+        hasExisting={hasInteractor}
+        offLabel={t("interactor.disabled")}
+        onLabel={t("interactor.python")}
+        uploadLabel={t("interactor.upload")}
+        replaceLabel={t("interactor.replace")}
+        onModeChange={(interactor_mode) => onChange({ ...form, interactor_mode, interactor_file: null })}
+        onFileChange={(interactor_file) => onChange({ ...form, interactor_file })}
+      />
       <fieldset>
         <legend>{t("task.sectionStatement")}</legend>
         <MarkdownEditor
@@ -2440,6 +2638,11 @@ function PackageReport({ report }: { report: PackageImportReport }) {
   );
 }
 
+function optionalFormNumber(value: string): number | null {
+  const trimmed = value.trim();
+  return trimmed ? Number(trimmed) : null;
+}
+
 function TestsAdmin({ api }: { api: ApiClient }) {
   const { t } = useI18n();
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -2447,7 +2650,7 @@ function TestsAdmin({ api }: { api: ApiClient }) {
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [archiveReport, setArchiveReport] = useState<TestArchiveImportReport | null>(null);
   const [flash, setFlash] = useState<Flash>(emptyFlash);
-  const [form, setForm] = useState({ input_data: "", output_data: "", is_sample: false, points: "", group_name: "" });
+  const [form, setForm] = useState({ input_data: "", output_data: "", is_sample: false, points: "", group_name: "", group_min: "", group_max_points: "" });
 
   const loadTasks = useCallback(async () => {
     const next = await api<Task[]>("/api/tasks");
@@ -2475,10 +2678,12 @@ function TestsAdmin({ api }: { api: ApiClient }) {
         body: JSON.stringify({
           ...form,
           points: form.points.trim() ? Number(form.points) : null,
-          group_name: form.group_name.trim() || null
+          group_name: form.group_name.trim() || null,
+          group_min: optionalFormNumber(form.group_min),
+          group_max_points: optionalFormNumber(form.group_max_points)
         })
       });
-      setForm({ input_data: "", output_data: "", is_sample: false, points: "", group_name: "" });
+      setForm({ input_data: "", output_data: "", is_sample: false, points: "", group_name: "", group_min: "", group_max_points: "" });
       await loadTests(selectedTaskId);
     } catch (error) {
       setFlash({ kind: "error", text: errorText(error) });
@@ -2537,6 +2742,8 @@ function TestsAdmin({ api }: { api: ApiClient }) {
         <label>{t("table.output")}<textarea className="short code" value={form.output_data} onChange={(event) => setForm({ ...form, output_data: event.target.value })} /></label>
         <label>{t("table.points")}<input type="number" step="0.01" value={form.points} onChange={(event) => setForm({ ...form, points: event.target.value })} placeholder={t("test.pointsAuto")} /></label>
         <label>{t("test.groupName")}<input value={form.group_name} onChange={(event) => setForm({ ...form, group_name: event.target.value })} /></label>
+        <label>{t("test.groupMin")}<input type="number" min="0" step="1" value={form.group_min} onChange={(event) => setForm({ ...form, group_min: event.target.value })} /></label>
+        <label>{t("test.groupMaxPoints")}<input type="number" min="0" step="0.01" value={form.group_max_points} onChange={(event) => setForm({ ...form, group_max_points: event.target.value })} /></label>
         <label className="inline"><input className="check" type="checkbox" checked={form.is_sample} onChange={(event) => setForm({ ...form, is_sample: event.target.checked })} /> {t("task.sample")}</label>
         <button type="submit" disabled={!selectedTaskId}>{t("common.create")}</button>
       </form>
@@ -2544,7 +2751,7 @@ function TestsAdmin({ api }: { api: ApiClient }) {
       {archiveReport && <TestArchiveReportView report={archiveReport} />}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>{t("table.id")}</th><th>{t("table.sample")}</th><th>{t("table.points")}</th><th>{t("test.groupName")}</th><th>{t("table.input")}</th><th>{t("table.output")}</th><th></th></tr></thead>
+          <thead><tr><th>{t("table.id")}</th><th>{t("table.sample")}</th><th>{t("table.points")}</th><th>{t("test.groupName")}</th><th>{t("test.groupMin")}</th><th>{t("test.groupMaxPoints")}</th><th>{t("table.input")}</th><th>{t("table.output")}</th><th></th></tr></thead>
           <tbody>{tests.map((test) => <TestRow key={test.id} test={test} onSave={saveTest} onDelete={deleteTest} />)}</tbody>
         </table>
       </div>
@@ -2560,14 +2767,18 @@ function TestRow({ test, onSave, onDelete }: { test: TaskTest; onSave: (test: Ta
     output_data: test.output_data,
     is_sample: test.is_sample,
     points: test.points === null ? "" : String(test.points),
-    group_name: test.group_name ?? ""
+    group_name: test.group_name ?? "",
+    group_min: test.group_min === null ? "" : String(test.group_min),
+    group_max_points: test.group_max_points === null ? "" : String(test.group_max_points)
   });
   useEffect(() => setDraft({
     input_data: test.input_data,
     output_data: test.output_data,
     is_sample: test.is_sample,
     points: test.points === null ? "" : String(test.points),
-    group_name: test.group_name ?? ""
+    group_name: test.group_name ?? "",
+    group_min: test.group_min === null ? "" : String(test.group_min),
+    group_max_points: test.group_max_points === null ? "" : String(test.group_max_points)
   }), [test]);
 
   return (
@@ -2576,6 +2787,8 @@ function TestRow({ test, onSave, onDelete }: { test: TaskTest; onSave: (test: Ta
       <td>{editing ? <input className="check" type="checkbox" checked={draft.is_sample} onChange={(event) => setDraft({ ...draft, is_sample: event.target.checked })} /> : test.is_sample ? t("common.yes") : t("common.no")}</td>
       <td>{editing ? <input type="number" step="0.01" value={draft.points} onChange={(event) => setDraft({ ...draft, points: event.target.value })} placeholder={t("test.pointsAuto")} /> : test.points ?? "-"}</td>
       <td>{editing ? <input value={draft.group_name} onChange={(event) => setDraft({ ...draft, group_name: event.target.value })} /> : test.group_name || "-"}</td>
+      <td>{editing ? <input type="number" min="0" step="1" value={draft.group_min} onChange={(event) => setDraft({ ...draft, group_min: event.target.value })} /> : test.group_min ?? "-"}</td>
+      <td>{editing ? <input type="number" min="0" step="0.01" value={draft.group_max_points} onChange={(event) => setDraft({ ...draft, group_max_points: event.target.value })} /> : test.group_max_points ?? "-"}</td>
       <td>{editing ? <textarea className="short code" value={draft.input_data} onChange={(event) => setDraft({ ...draft, input_data: event.target.value })} /> : <pre>{test.input_data}</pre>}</td>
       <td>{editing ? <textarea className="short code" value={draft.output_data} onChange={(event) => setDraft({ ...draft, output_data: event.target.value })} /> : <pre>{test.output_data}</pre>}</td>
       <td className="row-actions">
@@ -2587,7 +2800,9 @@ function TestRow({ test, onSave, onDelete }: { test: TaskTest; onSave: (test: Ta
                 output_data: draft.output_data,
                 is_sample: draft.is_sample,
                 points: draft.points.trim() ? Number(draft.points) : null,
-                group_name: draft.group_name.trim() || null
+                group_name: draft.group_name.trim() || null,
+                group_min: optionalFormNumber(draft.group_min),
+                group_max_points: optionalFormNumber(draft.group_max_points)
               });
               setEditing(false);
             }}>{t("common.save")}</button>

@@ -68,13 +68,17 @@ check_backend() {
     -o cache_dir=/tmp/simple-contester-pytest-cache \
     tests/test_admin_stats.py \
     tests/test_cors_config.py \
+    tests/test_health.py \
     tests/test_auth_import.py \
     tests/test_contest_submissions_scoreboard.py \
     tests/test_scoring_modes_comparison.py \
     tests/test_migrations.py \
     tests/test_package_import_export.py \
     tests/test_task_checkers.py \
-    tests/test_task_library_archive_import.py
+    tests/test_group_scoring.py \
+    tests/test_problem_tools.py \
+    tests/test_task_library_archive_import.py \
+    tests/test_task_versions.py
 }
 
 check_frontend() {

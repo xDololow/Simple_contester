@@ -351,6 +351,8 @@ class TaskTestCreate(ApiModel):
     is_sample: bool = False
     points: float | None = Field(default=None, ge=0)
     group_name: str | None = Field(default=None, max_length=120)
+    group_min: int | None = Field(default=None, ge=0)
+    group_max_points: float | None = Field(default=None, ge=0)
 
 
 class TaskTestUpdate(ApiModel):
@@ -359,6 +361,8 @@ class TaskTestUpdate(ApiModel):
     is_sample: bool | None = None
     points: float | None = Field(default=None, ge=0)
     group_name: str | None = Field(default=None, max_length=120)
+    group_min: int | None = Field(default=None, ge=0)
+    group_max_points: float | None = Field(default=None, ge=0)
 
 
 class TaskTestOut(ApiModel):
@@ -371,6 +375,8 @@ class TaskTestOut(ApiModel):
     is_sample: bool
     points: float | None = None
     group_name: str | None = None
+    group_min: int | None = None
+    group_max_points: float | None = None
 
 
 class TaskTestPublicOut(ApiModel):
@@ -380,6 +386,8 @@ class TaskTestPublicOut(ApiModel):
 
 class TaskCreate(ApiModel):
     checker_source: str | None = Field(default=None, max_length=32768)
+    validator_source: str | None = Field(default=None, max_length=32768)
+    interactor_source: str | None = Field(default=None, max_length=32768)
     contest_id: int | None = None
     contest_ids: list[int] = Field(default_factory=list)
     title: str = Field(min_length=1, max_length=200)
@@ -396,6 +404,8 @@ class TaskCreate(ApiModel):
 
 class TaskUpdate(ApiModel):
     checker_source: str | None = Field(default=None, max_length=32768)
+    validator_source: str | None = Field(default=None, max_length=32768)
+    interactor_source: str | None = Field(default=None, max_length=32768)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     statement: str | None = None
     input_format: str | None = None
@@ -409,6 +419,8 @@ class TaskUpdate(ApiModel):
 
 class TaskOut(ApiModel):
     has_checker: bool = False
+    has_validator: bool = False
+    has_interactor: bool = False
     id: int
     contest_id: int | None = None
     contest_ids: list[int] = Field(default_factory=list)
@@ -553,6 +565,7 @@ class ScoreboardCell(ApiModel):
     attempts: int
     solved: bool
     solved_at_minutes: int | None
+    pending: int = 0
 
 
 class ScoreboardRow(ApiModel):

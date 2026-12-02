@@ -1331,6 +1331,7 @@ def test_submission_lifecycle_and_scoreboard_after_accepted_submission(
             "attempts": 1,
             "solved": True,
             "solved_at_minutes": row["cells"][0]["solved_at_minutes"],
+            "pending": 0,
         }
     ]
 
@@ -1492,19 +1493,26 @@ def test_scoreboard_freeze_hides_post_freeze_results_until_unfrozen(
     participant_row = next(item for item in participant_scoreboard.json() if item["user_id"] == participant["id"])
     assert participant_row["score"] == task_a["points"]
     assert participant_row["cells"][0]["solved"] is True
+    assert participant_row["cells"][0]["pending"] == 0
     assert participant_row["cells"][1]["solved"] is False
+    assert participant_row["cells"][1]["pending"] == 1
+    assert participant_row["cells"][1]["attempts"] == 0
 
     snapshot = client.get(f"/api/contests/{contest['id']}/live-snapshot", headers=participant_headers)
     assert snapshot.status_code == 200, snapshot.text
     assert snapshot.json()["scoreboard_frozen"] is True
     snapshot_row = next(item for item in snapshot.json()["scoreboard"] if item["user_id"] == participant["id"])
     assert snapshot_row["score"] == task_a["points"]
+    assert snapshot_row["cells"][1]["pending"] == 1
+    assert snapshot_row["cells"][1]["solved"] is False
 
     admin_scoreboard = client.get(f"/api/contests/{contest['id']}/scoreboard", headers=admin_headers)
     assert admin_scoreboard.status_code == 200, admin_scoreboard.text
     admin_row = next(item for item in admin_scoreboard.json() if item["user_id"] == participant["id"])
     assert admin_row["score"] == task_a["points"] + task_b["points"]
     assert admin_row["cells"][1]["solved"] is True
+    assert admin_row["cells"][0]["pending"] == 0
+    assert admin_row["cells"][1]["pending"] == 0
 
     unfrozen = client.patch(
         f"/api/contests/{contest['id']}",
@@ -1517,6 +1525,7 @@ def test_scoreboard_freeze_hides_post_freeze_results_until_unfrozen(
     revealed_row = next(item for item in revealed.json() if item["user_id"] == participant["id"])
     assert revealed_row["score"] == task_a["points"] + task_b["points"]
     assert revealed_row["cells"][1]["solved"] is True
+    assert revealed_row["cells"][1]["pending"] == 0
 
 
 def test_team_scoreboard_freeze_hides_post_freeze_results_until_unfrozen(
@@ -1558,13 +1567,18 @@ def test_team_scoreboard_freeze_hides_post_freeze_results_until_unfrozen(
     row = participant_scoreboard.json()[0]
     assert row["team_id"] == team["id"]
     assert row["score"] == task_a["points"]
+    assert row["cells"][0]["pending"] == 0
     assert row["cells"][1]["solved"] is False
+    assert row["cells"][1]["pending"] == 1
+    assert row["cells"][1]["attempts"] == 0
 
     admin_scoreboard = client.get(f"/api/contests/{contest['id']}/scoreboard", headers=admin_headers)
     assert admin_scoreboard.status_code == 200, admin_scoreboard.text
     admin_row = admin_scoreboard.json()[0]
     assert admin_row["score"] == task_a["points"] + task_b["points"]
     assert admin_row["cells"][1]["solved"] is True
+    assert admin_row["cells"][0]["pending"] == 0
+    assert admin_row["cells"][1]["pending"] == 0
 
     unfrozen = client.patch(
         f"/api/contests/{contest['id']}",
@@ -1575,6 +1589,8 @@ def test_team_scoreboard_freeze_hides_post_freeze_results_until_unfrozen(
     revealed = client.get(f"/api/contests/{contest['id']}/scoreboard", headers=participant_headers)
     assert revealed.status_code == 200, revealed.text
     assert revealed.json()[0]["score"] == task_a["points"] + task_b["points"]
+    assert revealed.json()[0]["cells"][1]["pending"] == 0
+    assert revealed.json()[0]["cells"][1]["solved"] is True
 
 
 def test_contest_events_requires_token(

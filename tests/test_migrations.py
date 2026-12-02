@@ -19,6 +19,8 @@ def test_alembic_upgrade_creates_current_schema(tmp_path, monkeypatch) -> None:
         user_columns = {column["name"]: column for column in inspector.get_columns("users")}
         contest_columns = {column["name"]: column for column in inspector.get_columns("contests")}
         registration_columns = {column["name"]: column for column in inspector.get_columns("contest_registrations")}
+        task_columns = {column["name"]: column for column in inspector.get_columns("tasks")}
+        task_version_columns = {column["name"]: column for column in inspector.get_columns("task_versions")}
         task_test_columns = {column["name"]: column for column in inspector.get_columns("task_tests")}
         participant_columns = {column["name"]: column for column in inspector.get_columns("participant_contests")}
         submission_columns = {column["name"]: column for column in inspector.get_columns("submissions")}
@@ -64,6 +66,12 @@ def test_alembic_upgrade_creates_current_schema(tmp_path, monkeypatch) -> None:
     }.issubset(registration_columns)
     assert "points" in task_test_columns
     assert "group_name" in task_test_columns
+    assert task_test_columns["group_min"]["nullable"] is True
+    assert task_test_columns["group_max_points"]["nullable"] is True
+    assert task_columns["validator_source"]["nullable"] is True
+    assert task_columns["interactor_source"]["nullable"] is True
+    assert task_version_columns["validator_source"]["nullable"] is True
+    assert task_version_columns["interactor_source"]["nullable"] is True
     assert participant_columns["started_at"]["nullable"] is True
     assert participant_columns["deadline_at"]["nullable"] is True
     assert "claimed_at" in submission_columns

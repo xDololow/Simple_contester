@@ -265,25 +265,43 @@ def normalize_output(value: str) -> str:
     return "\n".join(line.rstrip() for line in value.strip().splitlines()).strip()
 
 
-def answer_matches(source: str | None, case: dict, output: str) -> bool:
-    if source is None:
-        return normalize_output(output) == normalize_output(case["output_data"])
+def run_stdio_tool(source: str, case: dict, output: str, label: str, filename: str) -> bool:
     packet = {"input": case["input_data"], "expected": case["output_data"], "output": output}
     limits = Limits(time_limit_ms=5000, memory_limit_mb=256)
-    with tempfile.TemporaryDirectory(prefix="checker-", dir=submission_work_root()) as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"{filename.split('.')[0]}-", dir=submission_work_root()) as tmp:
         directory = Path(tmp)
-        (directory / "checker.py").write_text(source, encoding="utf-8")
+        (directory / filename).write_text(source, encoding="utf-8")
         result = run_program(
-            ["python3", "-I", "checker.py"], json.dumps(packet, ensure_ascii=False),
+            ["python3", "-I", filename], json.dumps(packet, ensure_ascii=False),
             cwd=directory, limits=limits, env=isolated_env(directory),
             address_space_limit_bytes=limits.memory_bytes,
         )
     if result.verdict != VERDICT_ACCEPTED:
-        raise RuntimeError(f"Checker failed on test {case['id']}: {result.verdict}")
+        raise RuntimeError(f"{label} failed on test {case['id']}: {result.verdict}")
     decision = result.stdout.strip()
     if decision not in {"OK", "WA"}:
-        raise RuntimeError(f"Checker returned an invalid verdict on test {case['id']}")
+        raise RuntimeError(f"{label} returned an invalid verdict on test {case['id']}")
     return decision == "OK"
+
+
+def answer_matches(source: str | None, case: dict, output: str) -> bool:
+    if source is None:
+        return normalize_output(output) == normalize_output(case["output_data"])
+    return run_stdio_tool(source, case, output, "Checker", "checker.py")
+
+
+def grade_output(submission: dict, case: dict, output: str) -> str:
+    validator_source = submission.get("validator_source")
+    if validator_source is not None and not run_stdio_tool(validator_source, case, output, "Validator", "validator.py"):
+        return VERDICT_WRONG_ANSWER
+    interactor_source = submission.get("interactor_source")
+    if interactor_source is not None:
+        if not run_stdio_tool(interactor_source, case, output, "Interactor", "interactor.py"):
+            return VERDICT_WRONG_ANSWER
+        return VERDICT_ACCEPTED
+    if not answer_matches(submission.get("checker_source"), case, output):
+        return VERDICT_WRONG_ANSWER
+    return VERDICT_ACCEPTED
 
 
 def acquire_submission() -> dict | None:
@@ -305,6 +323,10 @@ def acquire_submission() -> dict | None:
                        COALESCE(task_versions.partial_scoring, tasks.partial_scoring) AS partial_scoring,
                        CASE WHEN task_versions.id IS NULL THEN tasks.checker_source
                             ELSE task_versions.checker_source END AS checker_source,
+                       CASE WHEN task_versions.id IS NULL THEN tasks.validator_source
+                            ELSE task_versions.validator_source END AS validator_source,
+                       CASE WHEN task_versions.id IS NULL THEN tasks.interactor_source
+                            ELSE task_versions.interactor_source END AS interactor_source,
                        task_versions.tests_snapshot AS tests_snapshot
                 FROM submissions
                 JOIN tasks ON tasks.id = submissions.task_id
@@ -455,6 +477,9 @@ def fetch_tests(task_id: int, tests_snapshot: str | None = None) -> list[dict]:
                         "output_data": str(item.get("output_data") or ""),
                         "is_sample": bool(item.get("is_sample", False)),
                         "points": item.get("points"),
+                        "group_name": item.get("group_name"),
+                        "group_min": item.get("group_min"),
+                        "group_max_points": item.get("group_max_points"),
                     }
                 )
             return tests
@@ -463,7 +488,7 @@ def fetch_tests(task_id: int, tests_snapshot: str | None = None) -> list[dict]:
             conn.execute(
                 text(
                     """
-                    SELECT id, input_data, output_data, is_sample, points
+                    SELECT id, input_data, output_data, is_sample, points, group_name, group_min, group_max_points
                     FROM task_tests
                     WHERE task_id = :task_id
                     ORDER BY id
@@ -487,12 +512,34 @@ def verdict_to_db(verdict: str) -> str:
     return verdicts.get(verdict, verdict)
 
 
-def calculate_score(
+def _group_name(result: dict) -> str | None:
+    raw = result.get("group_name")
+    if raw is None:
+        return None
+    name = str(raw).strip()
+    return name or None
+
+
+def _group_passed(members: list[dict]) -> bool:
+    specified = [member.get("group_min") for member in members if member.get("group_min") is not None]
+    required = len(members) if not specified else int(min(float(value) for value in specified))
+    accepted = sum(1 for member in members if member.get("accepted"))
+    return accepted >= required
+
+
+def _cap_group_points(raw: float, members: list[dict]) -> float:
+    caps = [float(member["group_max_points"]) for member in members if member.get("group_max_points") is not None]
+    if not caps:
+        return raw
+    return min(raw, min(caps))
+
+
+def _score_without_groups(
     points: float,
     accepted_count: int,
     test_count: int,
-    partial_scoring: bool = False,
-    test_results: list[dict] | None = None,
+    partial_scoring: bool,
+    test_results: list[dict] | None,
 ) -> float:
     task_points = float(points)
     if test_results and any(result.get("points") is not None for result in test_results):
@@ -509,6 +556,60 @@ def calculate_score(
         accepted_scoring_count = sum(1 for result in scoring_results if result.get("accepted"))
         return round((accepted_scoring_count / len(scoring_results)) * task_points, 2)
     return round((accepted_count / test_count) * task_points, 2)
+
+
+def _score_with_groups(task_points: float, partial_scoring: bool, test_results: list[dict]) -> float:
+    named: dict[str, list[dict]] = {}
+    ungrouped: list[dict] = []
+    for result in test_results:
+        name = _group_name(result)
+        if name is None:
+            ungrouped.append(result)
+        else:
+            named.setdefault(name, []).append(result)
+
+    has_explicit = any(result.get("points") is not None for result in test_results)
+    if not has_explicit and not partial_scoring:
+        # Group bounds do not relax all-or-nothing: full points only if every test passes.
+        if test_results and all(result.get("accepted") for result in test_results):
+            return round(task_points, 2)
+        return 0.0
+
+    score = 0.0
+    if has_explicit:
+        score += sum(float(result.get("points") or 0) for result in ungrouped if result.get("accepted"))
+        for members in named.values():
+            if not _group_passed(members):
+                continue
+            raw = sum(float(member.get("points") or 0) for member in members)
+            score += _cap_group_points(raw, members)
+        return round(min(score, task_points), 2)
+
+    # No explicit points: a passing group takes one equal share with each ungrouped
+    # non-sample test. A failing group contributes 0. The group maximum caps that share.
+    ungrouped_scoring = [result for result in ungrouped if not result.get("is_sample")]
+    units = len(named) + len(ungrouped_scoring)
+    if units <= 0:
+        return 0.0
+    share = task_points / units
+    score += share * sum(1 for result in ungrouped_scoring if result.get("accepted"))
+    for members in named.values():
+        if not _group_passed(members):
+            continue
+        score += _cap_group_points(share, members)
+    return round(min(score, task_points), 2)
+
+
+def calculate_score(
+    points: float,
+    accepted_count: int,
+    test_count: int,
+    partial_scoring: bool = False,
+    test_results: list[dict] | None = None,
+) -> float:
+    if not test_results or not any(_group_name(result) for result in test_results):
+        return _score_without_groups(points, accepted_count, test_count, partial_scoring, test_results)
+    return _score_with_groups(float(points), bool(partial_scoring), test_results)
 
 
 def finish_submission(submission_id: int, verdict: str, score: float, compile_output: str = "", claim_token: str | None = None) -> bool:
@@ -642,6 +743,9 @@ def judge(submission: dict) -> None:
                 "accepted": False,
                 "is_sample": bool(case.get("is_sample")),
                 "points": case.get("points"),
+                "group_name": case.get("group_name"),
+                "group_min": case.get("group_min"),
+                "group_max_points": case.get("group_max_points"),
             }
             for case in tests
         ]
@@ -662,10 +766,9 @@ def judge(submission: dict) -> None:
                 )
             if run_result.verdict != VERDICT_ACCEPTED:
                 verdict = run_result.verdict
-            elif not answer_matches(submission.get("checker_source"), case, run_result.stdout):
-                verdict = VERDICT_WRONG_ANSWER
             else:
-                verdict = VERDICT_ACCEPTED
+                verdict = grade_output(submission, case, run_result.stdout)
+            if verdict == VERDICT_ACCEPTED:
                 accepted_count += 1
             for score_case in test_results_for_score:
                 if score_case["id"] == case["id"]:

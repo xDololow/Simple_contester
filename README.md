@@ -206,8 +206,8 @@ Healthchecks:
 
 - Compose defines healthchecks for MariaDB, backend, frontend, and judger. Use
   `docker compose ps` and `docker compose logs -f backend judger` during rollout.
-- The backend healthcheck currently hits `/docs`; if API docs are disabled in a
-  future hardening pass, update the healthcheck to a dedicated health endpoint.
+- The backend healthcheck calls `GET /health`, which returns `{"status":"ok"}`
+  without authentication. The frontend healthcheck still requests the Vite root.
 
 ## Useful Commands
 
@@ -472,8 +472,12 @@ to that sample test.
 Admins can also set nullable `points` on individual tests. If at least one test
 has explicit points, the submission score is the sum of points for passed tests
 and is capped by the task's maximum points. Tests without explicit points
-contribute `0` in this mode. `group_name` is stored with tests for future group
-policies, but the MVP does not apply group min/max rules.
+contribute `0` in this mode. Tests with the same `group_name` are scored as one
+group. A group awards its points only after enough of its tests pass.
+`group_min` is the minimum number of accepted tests; when it is empty, every
+test in the group must pass. `group_max_points` caps the points awarded for that
+group. Ungrouped tests keep the rules above. The total is still capped by the
+task points.
 
 ## Task Versions
 
@@ -486,10 +490,12 @@ limits, and scoring even if admins later edit the live task.
 Existing submissions with no `task_version_id` are treated as legacy rows and
 are judged against the current live task. The admin API exposes task history at
 `GET /api/tasks/{task_id}/versions` and version details at
-`GET /api/tasks/{task_id}/versions/{version_id}`. The admin UI currently shows
-the current version number only; restoring an old version is intentionally not
-implemented in this MVP. Task and contest packages still export/import the
-current task state, not the full version history.
+`GET /api/tasks/{task_id}/versions/{version_id}`. Restoring a snapshot is
+`POST /api/tasks/{task_id}/versions/{version_id}/restore`. Restore copies that
+version's statement, limits, checker, and tests onto the live task and records
+a new version, so older history is kept. The admin task editor lists versions
+and can restore one. Task and contest packages still export/import the current
+task state, not the full version history.
 
 ## Clarifications
 
@@ -553,8 +559,14 @@ tests/002.out
 Tests are stored as numbered `tests/NNN.in` and `tests/NNN.out` files. Test
 metadata preserves `is_sample`, nullable `points`, and nullable `group_name`.
 `statement.txt` is also accepted on import when `statement.md` is absent.
-Checker, validator, and interactor objects are future metadata only in this
-MVP; they are imported as inert data and are not executed.
+A Python checker, validator, or interactor is executed by the judger. Each tool
+reads one JSON object from stdin with `input`, `expected`, and `output`, prints
+`OK` or `WA`, and exits 0. A missing tool is skipped. The validator runs after a
+successful solution run and before the checker. If an interactor is set, it
+replaces the checker for that test. Any other tool verdict is an internal error.
+Packages that include one of these tools use format version 3 and store
+`checker.py`, `validator.py`, or `interactor.py`. Older packages without those
+files still import.
 
 Contest packages use a root `metadata.json` with `type: "contest"` and task
 directories:
@@ -582,7 +594,8 @@ It rejects unsupported future `format_version` values, missing required v2
 metadata fields, invalid ZIP files, duplicate archive member names, unsafe
 absolute/traversal/backslash paths, and non-UTF-8 text files. The package
 format still exports only the current task state, not full task version history
-or executable checker/validator/interactor behavior.
+or the full task version history. Executable checker, validator, and interactor
+sources are included when enabled.
 
 Package archives are limited to 500 files, 20 MiB total uncompressed content,
 and 5 MiB per file. Package import rejects absolute paths, `..` traversal,
@@ -622,9 +635,12 @@ always show the full current result.
 
 Setting `scoreboard_unfrozen` to true manually reveals the full scoreboard to
 participants again. The same visibility rule is used by the normal scoreboard
-endpoint, live snapshot endpoint, and SSE contest updates. This MVP only hides
-score visibility; it does not implement ICPC-style frozen penalty reveal
-details.
+endpoint, live snapshot endpoint, and SSE contest updates. For a frozen viewer,
+score, penalty, and solved state stay at the pre-freeze result. Submissions at
+or after the freeze are not revealed as accepted or wrong. Each cell includes
+`pending`, the number of those hidden submissions, and the scoreboard shows them
+with a `?`. Unfreezing reveals the judged results. Admins and contest managers
+always see the full board with `pending` 0.
 
 ## Scale Judgers
 
@@ -864,4 +880,5 @@ YAML:
 - Task statements are stored as Markdown text in `statement`; rendering is handled by the frontend.
 - Admins can bulk import task tests with `POST /api/tasks/{task_id}/tests/import-archive` using a `.zip` file containing matching `*.in` and `*.out` files with the same basename, for example `001.in` and `001.out`. Unsafe archive paths are ignored and unmatched files are reported.
 - Partial scoring is optional per task through `partial_scoring`. Without per-test points it splits `task.points` across non-sample tests only; with explicit test points it sums the points for passed tests and caps the result at `task.points`. Scoreboard totals use the best score per task.
-- Team-based scoring and team-only contest access are not enforced yet; current submissions and scoreboard remain participant-based.
+- Team contests require exactly one accessible team before submit. Submissions store that `team_id`, and the team scoreboard groups rows by team.
+- ECOO uses the best submission score per task. Its penalty is the minute of the first accepted submission. When a task has named test groups, that score follows the group minimum and maximum rules above. IOI uses the same best score and keeps penalty at 0.
