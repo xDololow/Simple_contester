@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     cors_origin_regex: str = ""
     site_timezone: str = "Asia/Krasnoyarsk"
+    media_dir: str = "data/media"
+    media_max_bytes: int = 2 * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:

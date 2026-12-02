@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { API_BASE, createApiClient } from "../api/client";
+import { ParticipantGuide } from "../components/Guide";
 import { FlashMessage, LanguageSwitcher } from "../components/shared";
 import { useI18n } from "../i18n";
 import type { ApiClient, AppConfig, Flash, User } from "../types";
@@ -33,6 +34,7 @@ export function App() {
   const [siteTimezone, setSiteTimezone] = useState(DEFAULT_SITE_TIMEZONE);
   const [loginError, setLoginError] = useState("");
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light"));
+  const [guideOpen, setGuideOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1");
   const api = useMemo(() => createApiClient(token), [token]);
 
@@ -79,6 +81,11 @@ export function App() {
         </div>
         <div className="topbar-actions">
           {me.role !== "participant" && <button type="button" onClick={() => setSidebarHidden((value) => !value)}>{sidebarHidden ? t("layout.showSidebar") : t("layout.hideSidebar")}</button>}
+          {me.role === "participant" && (
+            <button type="button" onClick={() => setGuideOpen(true)} aria-haspopup="dialog" aria-expanded={guideOpen}>
+              {t("guide.open")}
+            </button>
+          )}
           <button type="button" onClick={() => setTheme((value) => value === "dark" ? "light" : "dark")}>{theme === "dark" ? t("theme.light") : t("theme.dark")}</button>
           <LanguageSwitcher />
           <AccountPanel api={api} me={me} siteTimezone={siteTimezone} detectedTimezone={detectedTimezone} onUserChanged={setMe} />
@@ -90,6 +97,7 @@ export function App() {
       ) : (
         <Workspace api={api} me={me} token={token} siteTimezone={effectiveTimezone} sidebarHidden={sidebarHidden} />
       )}
+      {me.role === "participant" && <ParticipantGuide open={guideOpen} onClose={() => setGuideOpen(false)} />}
     </main>
   );
 }

@@ -26,5 +26,15 @@ export default defineConfig({
       "/docs": apiProxy,
       "/openapi.json": apiProxy
     }
+  },
+  preview: {
+    host: "0.0.0.0",
+    port: 5173,
+    allowedHosts: allowedHosts(),
+    proxy: {
+      "/api": apiProxy,
+      "/docs": apiProxy,
+      "/openapi.json": apiProxy
+    }
   }
 });

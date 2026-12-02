@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { API_BASE } from "../../api/client";
+import { MarkdownEditor } from "../../components/Markdown";
 import { FlashMessage, Header, SubmissionDetailView } from "../../components/shared";
 import { useI18n } from "../../i18n";
 import type { AdminStats, AdminUserPresence, ApiClient, Clarification, ClarificationStatus, ClarificationVisibility, Contest, ContestRegistration, ContestStatus, Flash, ImportReport, JudgerEvent, JudgerWorker, PackageImportReport, ParticipantContestTime, ParticipationMode, Role, ScoringMode, ScoreboardVisibility, Submission, SubmissionDetail, Task, TaskTest, Team, TestArchiveImportReport, TimeMode, User } from "../../types";
@@ -254,7 +255,7 @@ function PaginationControls({
   const firstItem = total ? (page - 1) * pageSize + 1 : 0;
   const lastItem = Math.min(total, page * pageSize);
   return (
-    <div className="pagination-controls">
+    <div className={totalPages <= 1 ? "pagination-controls single-page" : "pagination-controls"}>
       <div className="row-actions">
         <button type="button" className="small" disabled={page <= 1} onClick={() => onPageChange(1)}>{t("pagination.first")}</button>
         <button type="button" className="small" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>{t("pagination.previous")}</button>
@@ -831,7 +832,7 @@ function UserCard({ user, siteTimezone, readOnly, onSave, onDelete }: { user: Us
   useEffect(() => setDraft({ ...user, password: "" }), [user]);
 
   return (
-    <article className="user-card">
+    <article className={editing ? "user-card editing" : "user-card"}>
       <div className="user-card-head">
         <span className="user-avatar">{user.display_name.slice(0, 1).toUpperCase()}</span>
         <div>
@@ -1829,7 +1830,6 @@ function ContestForm({
   const { t } = useI18n();
   const accessMode = accessModeOf(form);
   const [scoringHelpOpen, setScoringHelpOpen] = useState(false);
-  const [descriptionPreviewMode, setDescriptionPreviewMode] = useState<"edit" | "preview">("edit");
 
   function toggleTask(taskId: number) {
     onChange((current) => ({
@@ -1863,18 +1863,12 @@ function ContestForm({
             </select>
           </label>
           <div className="span-full markdown-field">
-            <div className="label-row">
-              <span>{t("table.description")}</span>
-              <div className="segmented">
-                <button type="button" className={descriptionPreviewMode === "edit" ? "active" : ""} onClick={() => setDescriptionPreviewMode("edit")}>{t("task.editMarkdown")}</button>
-                <button type="button" className={descriptionPreviewMode === "preview" ? "active" : ""} onClick={() => setDescriptionPreviewMode("preview")}>{t("task.previewMarkdown")}</button>
-              </div>
-            </div>
-            {descriptionPreviewMode === "edit" ? (
-              <textarea className="contest-description-editor" value={form.description} onChange={(event) => onChange({ ...form, description: event.target.value })} />
-            ) : (
-              <MarkdownPreview value={form.description} />
-            )}
+            <MarkdownEditor
+              label={t("table.description")}
+              value={form.description}
+              onChange={(description) => onChange({ ...form, description })}
+              textareaClassName="contest-description-editor"
+            />
           </div>
         </div>
       </fieldset>
@@ -1938,6 +1932,13 @@ function ContestForm({
 function ScoringHelpModal({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const modes: ScoringMode[] = ["ioi", "ecoo", "icpc", "atcoder"];
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <div className="modal-panel scoring-modal" role="dialog" aria-modal="true" aria-labelledby="scoring-help-title" onMouseDown={(event) => event.stopPropagation()}>
@@ -2057,7 +2058,6 @@ function TasksAdmin({ api }: { api: ApiClient }) {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"list" | "form">("list");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [previewMode, setPreviewMode] = useState<"edit" | "preview">("edit");
   const [testArchive, setTestArchive] = useState<File | null>(null);
   const [testArchiveReport, setTestArchiveReport] = useState<TestArchiveImportReport | null>(null);
   const [form, setForm] = useState<TaskFormState>(() => createEmptyTaskForm());
@@ -2088,7 +2088,6 @@ function TasksAdmin({ api }: { api: ApiClient }) {
     setEditingTask(null);
     setForm(createEmptyTaskForm());
     setTestArchive(null);
-    setPreviewMode("edit");
     setView("list");
   }
 
@@ -2097,7 +2096,6 @@ function TasksAdmin({ api }: { api: ApiClient }) {
     setForm(createEmptyTaskForm());
     setTestArchive(null);
     setTestArchiveReport(null);
-    setPreviewMode("edit");
     setView("form");
   }
 
@@ -2105,7 +2103,6 @@ function TasksAdmin({ api }: { api: ApiClient }) {
     setEditingTask(task);
     setForm(taskToForm(task));
     setTestArchive(null);
-    setPreviewMode("edit");
     setView("form");
   }
 
@@ -2173,10 +2170,8 @@ function TasksAdmin({ api }: { api: ApiClient }) {
           form={form}
           hasChecker={editingTask?.has_checker ?? false}
           mode={editingTask ? "edit" : "create"}
-          previewMode={previewMode}
           testArchive={testArchive}
           onChange={setForm}
-          onPreviewModeChange={setPreviewMode}
           onTestArchiveChange={setTestArchive}
           onCancel={resetTaskForm}
           onSubmit={submitTaskForm}
@@ -2215,10 +2210,8 @@ function TaskForm({
   hasChecker,
   form,
   mode,
-  previewMode,
   testArchive,
   onChange,
-  onPreviewModeChange,
   onTestArchiveChange,
   onCancel,
   onSubmit
@@ -2226,10 +2219,8 @@ function TaskForm({
   hasChecker: boolean;
   form: TaskFormState;
   mode: "create" | "edit";
-  previewMode: "edit" | "preview";
   testArchive: File | null;
   onChange: React.Dispatch<React.SetStateAction<TaskFormState>>;
-  onPreviewModeChange: (mode: "edit" | "preview") => void;
   onTestArchiveChange: (file: File | null) => void;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
@@ -2271,15 +2262,12 @@ function TaskForm({
       </fieldset>
       <fieldset>
         <legend>{t("task.sectionStatement")}</legend>
-        <div className="segmented">
-          <button type="button" className={previewMode === "edit" ? "active" : ""} onClick={() => onPreviewModeChange("edit")}>{t("task.editMarkdown")}</button>
-          <button type="button" className={previewMode === "preview" ? "active" : ""} onClick={() => onPreviewModeChange("preview")}>{t("task.previewMarkdown")}</button>
-        </div>
-        {previewMode === "edit" ? (
-          <label>{t("task.statement")}<textarea value={form.statement} onChange={(event) => onChange({ ...form, statement: event.target.value })} required /></label>
-        ) : (
-          <MarkdownPreview value={form.statement} />
-        )}
+        <MarkdownEditor
+          label={t("task.statement")}
+          value={form.statement}
+          onChange={(statement) => onChange({ ...form, statement })}
+          required
+        />
       </fieldset>
       <fieldset>
         <legend>{t("task.sectionFormats")}</legend>
@@ -2326,82 +2314,6 @@ function TaskRow({ task, onEdit, onDelete }: { task: Task; onEdit: (task: Task) 
       </td>
     </tr>
   );
-}
-
-function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g).filter(Boolean);
-  return parts.map((part, index) => {
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
-    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith("*") && part.endsWith("*")) return <em key={index}>{part.slice(1, -1)}</em>;
-    return <React.Fragment key={index}>{part}</React.Fragment>;
-  });
-}
-
-function MarkdownPreview({ value }: { value: string }) {
-  const blocks: React.ReactNode[] = [];
-  const lines = value.split(/\r?\n/);
-  let paragraph: string[] = [];
-  let list: string[] = [];
-  let code: string[] | null = null;
-
-  function flushParagraph() {
-    if (paragraph.length) {
-      blocks.push(<p key={blocks.length}>{renderInlineMarkdown(paragraph.join(" "))}</p>);
-      paragraph = [];
-    }
-  }
-
-  function flushList() {
-    if (list.length) {
-      blocks.push(<ul key={blocks.length}>{list.map((item, index) => <li key={index}>{renderInlineMarkdown(item)}</li>)}</ul>);
-      list = [];
-    }
-  }
-
-  for (const line of lines) {
-    if (line.startsWith("```")) {
-      flushParagraph();
-      flushList();
-      if (code === null) {
-        code = [];
-      } else {
-        blocks.push(<pre key={blocks.length}><code>{code.join("\n")}</code></pre>);
-        code = null;
-      }
-      continue;
-    }
-    if (code !== null) {
-      code.push(line);
-      continue;
-    }
-    if (!line.trim()) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
-    if (heading) {
-      flushParagraph();
-      flushList();
-      const level = heading[1].length;
-      const children = renderInlineMarkdown(heading[2]);
-      blocks.push(level === 1 ? <h1 key={blocks.length}>{children}</h1> : level === 2 ? <h2 key={blocks.length}>{children}</h2> : <h3 key={blocks.length}>{children}</h3>);
-      continue;
-    }
-    const bullet = /^\s*[-*]\s+(.+)$/.exec(line);
-    if (bullet) {
-      flushParagraph();
-      list.push(bullet[1]);
-      continue;
-    }
-    flushList();
-    paragraph.push(line.trim());
-  }
-  flushParagraph();
-  flushList();
-  if (code !== null) blocks.push(<pre key={blocks.length}><code>{code.join("\n")}</code></pre>);
-  return <div className="markdown-preview">{blocks.length ? blocks : <p className="muted">Markdown</p>}</div>;
 }
 
 function TestArchiveReportView({ report }: { report: TestArchiveImportReport }) {
@@ -2786,27 +2698,28 @@ function SubmissionsAdmin({ api, siteTimezone, canRejudge = true }: { api: ApiCl
   }
 
   return (
-    <section className="panel">
+    <section className="panel submissions-admin">
       <Header title={t("tab.submissions")} subtitle={t("title.submissionsPolling")} />
-      <label className="selector">
-        {t("table.contest")}
-        <select value={selectedContestId} onChange={(event) => setSelectedContestId(event.target.value === "all" ? "all" : Number(event.target.value))}>
-          <option value="all">{t("common.allContests")}</option>
-          {contests.map((contest) => <option key={contest.id} value={contest.id}>{contest.id}: {contest.title}</option>)}
-        </select>
-      </label>
+      <div className="submissions-filters">
+        <label className="selector">
+          {t("table.contest")}
+          <select value={selectedContestId} onChange={(event) => setSelectedContestId(event.target.value === "all" ? "all" : Number(event.target.value))}>
+            <option value="all">{t("common.allContests")}</option>
+            {contests.map((contest) => <option key={contest.id} value={contest.id}>{contest.id}: {contest.title}</option>)}
+          </select>
+        </label>
+        <TableToolbar query={query} onQueryChange={setQuery} total={submissions.length} filtered={filteredSubmissions.length} placeholder={t("submission.search")} />
+      </div>
       <FlashMessage flash={flash} />
-      <TableToolbar query={query} onQueryChange={setQuery} total={submissions.length} filtered={filteredSubmissions.length} placeholder={t("submission.search")} />
-      <PaginationControls page={currentPage} totalPages={totalPages} pageSize={pageSize} total={filteredSubmissions.length} onPageChange={setPage} onPageSizeChange={(nextPageSize) => { setPageSize(nextPageSize); setPage(1); }} />
       <div className="split">
         <div className="table-wrap">
           <table>
-            <thead><tr><th>{t("table.id")}</th><th></th><th>{t("table.contest")}</th><th>{t("table.task")}</th><th>{t("table.user")}</th><th>{t("table.lang")}</th><th>{t("table.verdict")}</th><th>{t("table.score")}</th><th>{t("table.created")}</th></tr></thead>
+            <thead><tr><th>{t("table.id")}</th><th className="rejudge-col"></th><th>{t("table.contest")}</th><th>{t("table.task")}</th><th>{t("table.user")}</th><th>{t("table.lang")}</th><th>{t("table.verdict")}</th><th>{t("table.score")}</th><th>{t("table.created")}</th></tr></thead>
             <tbody>
               {paginatedSubmissions.map((submission) => (
                 <tr key={submission.id} className={submission.id === selectedSubmissionId ? "selected" : ""} onClick={() => setSelectedSubmissionId(submission.id)}>
                   <td>#{submission.id}</td>
-                  <td className="row-actions">
+                  <td className="row-actions rejudge-col">
                     {canRejudge && (
                       <button
                         type="button"
@@ -2829,7 +2742,7 @@ function SubmissionsAdmin({ api, siteTimezone, canRejudge = true }: { api: ApiCl
         </div>
         <div className="detail-stack">
           {canRejudge && detail && (
-            <button type="button" className="icon-button" title={t("submission.rejudge")} aria-label={t("submission.rejudge")} onClick={() => rejudgeSubmission(detail.id)}>
+            <button type="button" className="icon-button submissions-rejudge" title={t("submission.rejudge")} aria-label={t("submission.rejudge")} onClick={() => rejudgeSubmission(detail.id)}>
               {t("submission.rejudgeShort")}
             </button>
           )}
@@ -2840,6 +2753,7 @@ function SubmissionsAdmin({ api, siteTimezone, canRejudge = true }: { api: ApiCl
           />
         </div>
       </div>
+      <PaginationControls page={currentPage} totalPages={totalPages} pageSize={pageSize} total={filteredSubmissions.length} onPageChange={setPage} onPageSizeChange={(nextPageSize) => { setPageSize(nextPageSize); setPage(1); }} />
     </section>
   );
 }

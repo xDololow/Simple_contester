@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent } from "react";
 import { API_BASE } from "../../api/client";
 import { CodeEditor } from "../../components/CodeEditor";
+import { MarkdownContent } from "../../components/Markdown";
 import { FlashMessage, Header, SubmissionDetailView } from "../../components/shared";
 import { translateApiError, useI18n } from "../../i18n";
 import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, Language, ParticipantContest, ScoreboardRow, Submission, SubmissionDetail, Task, User } from "../../types";
@@ -466,82 +467,6 @@ function SummaryCard({ label, value, detail, warn = false }: { label: string; va
   );
 }
 
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g).filter(Boolean);
-  return parts.map((part, index) => {
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
-    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith("*") && part.endsWith("*")) return <em key={index}>{part.slice(1, -1)}</em>;
-    return <span key={index}>{part}</span>;
-  });
-}
-
-function MarkdownContent({ value, className = "markdown-preview" }: { value: string; className?: string }) {
-  const blocks: ReactNode[] = [];
-  const lines = value.split(/\r?\n/);
-  let paragraph: string[] = [];
-  let list: string[] = [];
-  let code: string[] | null = null;
-
-  function flushParagraph() {
-    if (paragraph.length) {
-      blocks.push(<p key={blocks.length}>{renderInlineMarkdown(paragraph.join(" "))}</p>);
-      paragraph = [];
-    }
-  }
-
-  function flushList() {
-    if (list.length) {
-      blocks.push(<ul key={blocks.length}>{list.map((item, index) => <li key={index}>{renderInlineMarkdown(item)}</li>)}</ul>);
-      list = [];
-    }
-  }
-
-  for (const line of lines) {
-    if (line.startsWith("```")) {
-      flushParagraph();
-      flushList();
-      if (code === null) {
-        code = [];
-      } else {
-        blocks.push(<pre key={blocks.length}><code>{code.join("\n")}</code></pre>);
-        code = null;
-      }
-      continue;
-    }
-    if (code !== null) {
-      code.push(line);
-      continue;
-    }
-    if (!line.trim()) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
-    if (heading) {
-      flushParagraph();
-      flushList();
-      const level = heading[1].length;
-      const children = renderInlineMarkdown(heading[2]);
-      blocks.push(level === 1 ? <h1 key={blocks.length}>{children}</h1> : level === 2 ? <h2 key={blocks.length}>{children}</h2> : <h3 key={blocks.length}>{children}</h3>);
-      continue;
-    }
-    const bullet = /^\s*[-*]\s+(.+)$/.exec(line);
-    if (bullet) {
-      flushParagraph();
-      list.push(bullet[1]);
-      continue;
-    }
-    flushList();
-    paragraph.push(line.trim());
-  }
-  flushParagraph();
-  flushList();
-  if (code !== null) blocks.push(<pre key={blocks.length}><code>{code.join("\n")}</code></pre>);
-  return <div className={className}>{blocks}</div>;
-}
-
 function TaskProgressSummary({ tasks, progress }: { tasks: Task[]; progress: Record<number, TaskProgress> }) {
   const { t } = useI18n();
   return (
@@ -609,7 +534,7 @@ export function TaskStatement({ task }: { task: Task }) {
         </div>
         {task.partial_scoring && <span className="pill">{t("task.partialScoring")}</span>}
       </div>
-      <div className="statement-text">{task.statement || t("task.noStatement")}</div>
+      <div className="statement-text">{task.statement ? <MarkdownContent value={task.statement} /> : t("task.noStatement")}</div>
       <div className="task-format-grid">
         <div>
           <strong>{t("task.inputFormat")}</strong>

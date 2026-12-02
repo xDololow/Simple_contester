@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { API_BASE } from "../../api/client";
+import { MarkdownContent } from "../../components/Markdown";
 import { FlashMessage } from "../../components/shared";
 import { translateApiError, useI18n } from "../../i18n";
-import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, ParticipantContest, ScoreboardRow, Submission, Task, User } from "../../types";
+import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, ParticipantContest, ScoreboardRow, Submission, SubmissionDetail, Task, User } from "../../types";
 import { emptyFlash, errorText, formatDate, formatScore, parseApiDate, verdictClass } from "../../utils/format";
 import { ClarificationsBox, SubmitBox, TaskStatement } from "../contest/ContestView";
 
 type PlayerView = "contests" | "problems" | "solve" | "standings" | "questions";
+type ContestFilter = "current" | "finished" | "all";
 
 const STATUS_RANK: Record<Contest["status"], number> = {
   running: 0,
@@ -32,6 +34,7 @@ export function ParticipantHome({
   const [contests, setContests] = useState<Contest[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [view, setView] = useState<PlayerView>("contests");
+  const [filter, setFilter] = useState<ContestFilter>("all");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [scoreboard, setScoreboard] = useState<ScoreboardRow[]>([]);
@@ -42,6 +45,10 @@ export function ParticipantHome({
   const [hasAccess, setHasAccess] = useState(true);
   const [windowState, setWindowState] = useState<ParticipantContest | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
+  const [selectedSubmissionId, setSelectedSubmissionId] = useState<number | null>(null);
+  const [submissionDetail, setSubmissionDetail] = useState<SubmissionDetail | null>(null);
+  const [detailError, setDetailError] = useState("");
+  const [detailLoading, setDetailLoading] = useState(false);
   const [flash, setFlash] = useState<Flash>(emptyFlash);
   const [registrationLoading, setRegistrationLoading] = useState(false);
   const contest = contests.find((item) => item.id === selectedId) || null;
@@ -53,6 +60,9 @@ export function ParticipantHome({
   const locked = notStarted || attemptLocked;
   const progress = buildProgress(tasks, submissions);
   const taskSubmissions = submissions.filter((submission) => submission.task_id === selectedTaskId);
+  const { currentContests, finishedContests } = useMemo(() => splitContests(contests, now), [contests, now]);
+  const visibleCurrent = filter === "finished" ? [] : currentContests;
+  const visibleFinished = filter === "current" ? [] : finishedContests;
 
   const loadContests = useCallback(async () => {
     const next = await api<Contest[]>("/api/contests");
@@ -107,7 +117,7 @@ export function ParticipantHome({
     loadContests().catch((error) => setFlash({ kind: "error", text: translateApiError(t, error) }));
     const interval = window.setInterval(() => loadContests().catch(console.error), 15000);
     return () => window.clearInterval(interval);
-  }, [loadContests]);
+  }, [loadContests, t]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
@@ -130,7 +140,7 @@ export function ParticipantHome({
     return () => {
       cancelled = true;
     };
-  }, [contest, loadContest]);
+  }, [contest, loadContest, t]);
 
   useEffect(() => {
     if (!contest || !token || locked || !hasAccess || typeof EventSource === "undefined") return;
@@ -140,6 +150,40 @@ export function ParticipantHome({
     });
     return () => source.close();
   }, [applyLive, contest, hasAccess, locked, token]);
+
+  useEffect(() => {
+    setSelectedSubmissionId(null);
+    setSubmissionDetail(null);
+    setDetailError("");
+  }, [selectedTaskId]);
+
+  useEffect(() => {
+    if (!selectedSubmissionId) {
+      setSubmissionDetail(null);
+      setDetailError("");
+      setDetailLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    setDetailError("");
+    api<SubmissionDetail>(`/api/submissions/${selectedSubmissionId}/detail`)
+      .then((detail) => {
+        if (!cancelled) setSubmissionDetail(detail);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setSubmissionDetail(null);
+          setDetailError(translateApiError(t, error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, selectedSubmissionId, submissions, t]);
 
   async function openContest(next: Contest) {
     setSelectedId(next.id);
@@ -183,6 +227,8 @@ export function ParticipantHome({
     setView("solve");
   }
 
+  const headerClock = contest ? contestClock(contest, windowState, now, t) : "";
+
   return (
     <section className="player">
       <FlashMessage flash={flash} />
@@ -193,33 +239,42 @@ export function ParticipantHome({
               <h2>{t("player.available")}</h2>
               <p className="muted">{t("player.pickContest")}</p>
             </div>
-            <span className="muted">{contests.length}</span>
+            <div className="player-filters" role="group" aria-label={t("player.available")}>
+              {(["current", "finished", "all"] as const).map((item) => (
+                <button key={item} type="button" className={filter === item ? "active" : ""} aria-pressed={filter === item} onClick={() => setFilter(item)}>
+                  {t(`player.filter${item[0].toUpperCase()}${item.slice(1)}` as "player.filterCurrent" | "player.filterFinished" | "player.filterAll")}
+                </button>
+              ))}
+              <span className="muted">{visibleCurrent.length + visibleFinished.length}</span>
+            </div>
           </div>
           {contests.length ? (
-            <div className="player-grid">
-              {contests.map((item) => {
-                const closed = isOutsideWindow(item, now);
-                return (
-                  <article key={item.id} className={closed ? "player-card unavailable" : "player-card"}>
-                    <div className="player-card-head">
-                      <h3>{item.title}</h3>
-                      <span className="pill">{t(`status.${item.status}`)}</span>
-                    </div>
-                    {item.description && <p className="player-excerpt">{excerpt(item.description)}</p>}
-                    <div className="player-meta">
-                      <span>{t(`common.${item.participation_mode}`)}</span>
-                      <span>{formatDate(item.starts_at, siteTimezone)} – {formatDate(item.ends_at, siteTimezone)}</span>
-                      <span>{remainingLabel(item, now, t)}</span>
-                    </div>
-                    {closed ? (
-                      <p className="player-closed">{t("error.contestOutsideWindow")}</p>
-                    ) : (
-                      <button type="button" onClick={() => openContest(item)}>{t("player.openProblems")}</button>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
+            <>
+              {visibleCurrent.length > 0 && (
+                <ContestTable
+                  title={t("player.currentSection")}
+                  contests={visibleCurrent}
+                  now={now}
+                  siteTimezone={siteTimezone}
+                  t={t}
+                  onOpen={openContest}
+                />
+              )}
+              {visibleFinished.length > 0 && (
+                <ContestTable
+                  title={t("player.endedSection")}
+                  contests={visibleFinished}
+                  now={now}
+                  siteTimezone={siteTimezone}
+                  t={t}
+                  onOpen={openContest}
+                  secondary
+                />
+              )}
+              {visibleCurrent.length === 0 && visibleFinished.length === 0 && (
+                <p className="muted">{t("nav.noContests")}</p>
+              )}
+            </>
           ) : (
             <p className="muted">{t("nav.noContests")}</p>
           )}
@@ -230,16 +285,19 @@ export function ParticipantHome({
             <div>
               <button type="button" onClick={() => { setSelectedId(null); setView("contests"); }}>{t("player.backToContests")}</button>
               <h2>{contest.title}</h2>
-              <p className="muted">{formatDate(contest.starts_at, siteTimezone)} – {formatDate(contest.ends_at, siteTimezone)}</p>
+              <p className="muted">{formatShortRange(contest.starts_at, contest.ends_at, siteTimezone)} · {t(`common.${contest.participation_mode}`)}{contest.time_mode === "individual" ? ` · ${t("contest.individualTimer")}` : ""}</p>
             </div>
-            <span className="pill">{t(`status.${contest.status}`)}</span>
+            <div className="player-head-meta">
+              <span className="pill">{t(`status.${contest.status}`)}</span>
+              {headerClock && <strong className="player-clock">{headerClock}</strong>}
+            </div>
           </div>
-          {outsideWindow ? (
-            <article className="player-card unavailable">
+          {outsideWindow && now < startsAt ? (
+            <article className="player-notice">
               <p className="player-closed">{t("error.contestOutsideWindow")}</p>
             </article>
           ) : !hasAccess ? (
-            <article className="player-card">
+            <article className="player-notice">
               <h3>{t("registration.requestAccess")}</h3>
               <p className="muted">{t("registration.participantSubtitle")}</p>
               <div className="player-toolbar">
@@ -250,59 +308,85 @@ export function ParticipantHome({
               </div>
             </article>
           ) : notStarted ? (
-            <article className="player-card">
+            <article className="player-notice">
               <span className="pill">{t("contest.startCountdown")}</span>
               <strong className="player-clock">{formatClock(startsAt - now)}</strong>
               <p className="muted">{t("contest.startsSoonSubtitle")}</p>
             </article>
           ) : attemptLocked ? (
-            <article className="player-card">
+            <article className="player-notice">
               <span className="pill">{t("contest.individualStartRequired")}</span>
               <strong>{contest.individual_duration_minutes ?? "-"} {t("table.minutes").toLowerCase()}</strong>
               <p className="muted">{t("contest.individualStartDescription")}</p>
               <button type="button" onClick={startAttempt}>{t("contest.startAttempt")}</button>
             </article>
           ) : view === "solve" && selectedTask ? (
+            <div className="player-solve player-solve-task">
+              <div className="player-toolbar">
+                <button type="button" onClick={() => setView("problems")}>{t("player.backToProblems")}</button>
+                <button type="button" onClick={() => setView("standings")}>{t("player.standings")}</button>
+                <button type="button" onClick={() => setView("questions")}>{t("player.questions")}</button>
+              </div>
+              <TaskStatement task={selectedTask} />
+              <div className="player-solve-side">
+                <SubmitBox api={api} contestId={contest.id} task={selectedTask} onSubmitted={() => api<ContestLiveEvent>(`/api/contests/${contest.id}/live-snapshot`).then(applyLive).catch((error) => setFlash({ kind: "error", text: translateApiError(t, error) }))} />
+                <article className="player-panel">
+                  <h3>{t("player.mySubmissions")}</h3>
+                  {taskSubmissions.length ? (
+                    <div className="table-wrap">
+                      <table className="player-table">
+                        <thead>
+                          <tr>
+                            <th>{t("table.id")}</th>
+                            <th>{t("table.lang")}</th>
+                            <th>{t("table.verdict")}</th>
+                            <th>{t("table.score")}</th>
+                            <th>{t("table.created")}</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {taskSubmissions.map((submission) => (
+                            <tr key={submission.id} className={submission.id === selectedSubmissionId ? "selected" : ""}>
+                              <td>#{submission.id}</td>
+                              <td>{submission.language}</td>
+                              <td><span className={verdictClass(submission.verdict)}>{t(`verdict.${submission.verdict}`)}</span></td>
+                              <td>{formatScore(submission.score)}</td>
+                              <td>{formatDate(submission.created_at, siteTimezone)}</td>
+                              <td>
+                                <button type="button" className="small" aria-pressed={submission.id === selectedSubmissionId} onClick={() => setSelectedSubmissionId(submission.id)}>
+                                  {t("player.viewCode")}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="muted">{t("task.notSubmitted")}</p>
+                  )}
+                  <PlayerSubmissionDetail
+                    detail={submissionDetail}
+                    loading={detailLoading}
+                    error={detailError}
+                    selected={Boolean(selectedSubmissionId)}
+                  />
+                </article>
+              </div>
+            </div>
+          ) : view === "standings" ? (
             <div className="player-solve">
               <div className="player-toolbar">
                 <button type="button" onClick={() => setView("problems")}>{t("player.backToProblems")}</button>
               </div>
-              <TaskStatement task={selectedTask} />
-              <SubmitBox api={api} contestId={contest.id} task={selectedTask} onSubmitted={() => api<ContestLiveEvent>(`/api/contests/${contest.id}/live-snapshot`).then(applyLive).catch((error) => setFlash({ kind: "error", text: translateApiError(t, error) }))} />
-              <article className="player-card">
-                <h3>{t("player.mySubmissions")}</h3>
-                {taskSubmissions.length ? (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr><th>{t("table.id")}</th><th>{t("table.lang")}</th><th>{t("table.verdict")}</th><th>{t("table.score")}</th><th>{t("table.created")}</th></tr>
-                      </thead>
-                      <tbody>
-                        {taskSubmissions.map((submission) => (
-                          <tr key={submission.id}>
-                            <td>#{submission.id}</td>
-                            <td>{submission.language}</td>
-                            <td><span className={verdictClass(submission.verdict)}>{t(`verdict.${submission.verdict}`)}</span></td>
-                            <td>{formatScore(submission.score)}</td>
-                            <td>{formatDate(submission.created_at, siteTimezone)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="muted">{t("task.notSubmitted")}</p>
-                )}
-              </article>
-            </div>
-          ) : view === "standings" ? (
-            <div className="player-solve">
-              <button type="button" onClick={() => setView("problems")}>{t("player.backToProblems")}</button>
               <ScoreTable contest={contest} me={me} tasks={tasks} rows={scoreboard} frozen={scoreboardFrozen} visibility={scoreboardVisibility} />
             </div>
           ) : view === "questions" ? (
             <div className="player-solve">
-              <button type="button" onClick={() => setView("problems")}>{t("player.backToProblems")}</button>
+              <div className="player-toolbar">
+                <button type="button" onClick={() => setView("problems")}>{t("player.backToProblems")}</button>
+              </div>
               <ClarificationsBox
                 api={api}
                 contestId={contest.id}
@@ -315,28 +399,46 @@ export function ParticipantHome({
           ) : (
             <>
               <div className="player-toolbar">
+                <button type="button" className="active" aria-current="page">{t("player.openProblems")}</button>
                 <button type="button" onClick={() => setView("standings")}>{t("player.standings")}</button>
                 <button type="button" onClick={() => setView("questions")}>{t("player.questions")}</button>
                 <span className="muted">{t("task.solvedCount")}: {tasks.filter((task) => progress[task.id]?.solved).length}/{tasks.length}</span>
               </div>
+              {contest.description.trim() && (
+                <details className="player-overview">
+                  <summary>{t("player.overview")}</summary>
+                  <MarkdownContent className="overview-markdown" value={contest.description} />
+                </details>
+              )}
               {tasks.length ? (
-                <div className="player-grid">
-                  {tasks.map((task, index) => {
-                    const item = progress[task.id];
-                    return (
-                      <button key={task.id} type="button" className={item?.solved ? "player-card solved" : "player-card"} onClick={() => openProblem(task.id)}>
-                        <div className="player-card-head">
-                          <span className="player-letter">{problemLetter(index)}</span>
-                          <h3>{task.title}</h3>
-                        </div>
-                        <div className="player-meta">
-                          <span>{formatScore(item?.bestScore ?? 0)} / {formatScore(task.points)} {t("common.points")}</span>
-                          <span>{item?.solved ? t("task.solved") : item?.attempts ? t("task.attempts", { count: item.attempts }) : t("task.notSubmitted")}</span>
-                        </div>
-                        <span>{t("player.solve")}</span>
-                      </button>
-                    );
-                  })}
+                <div className="table-wrap">
+                  <table className="player-table">
+                    <thead>
+                      <tr>
+                        <th></th>
+                        <th>{t("table.task")}</th>
+                        <th>{t("table.points")}</th>
+                        <th>{t("table.verdict")}</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tasks.map((task, index) => {
+                        const item = progress[task.id];
+                        return (
+                          <tr key={task.id} className={item?.solved ? "solved" : ""}>
+                            <td className="player-letter-cell">{problemLetter(index)}</td>
+                            <td>{task.title}</td>
+                            <td>{formatScore(item?.bestScore ?? 0)} / {formatScore(task.points)}</td>
+                            <td>{item?.solved ? t("task.solved") : item?.attempts ? t("task.attempts", { count: item.attempts }) : t("task.notSubmitted")}</td>
+                            <td>
+                              <button type="button" onClick={() => openProblem(task.id)}>{t("player.solve")}</button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               ) : (
                 <p className="muted">{t("empty.tasksTitle")}</p>
@@ -346,6 +448,118 @@ export function ParticipantHome({
         </>
       )}
     </section>
+  );
+}
+
+function ContestTable({
+  title,
+  contests,
+  now,
+  siteTimezone,
+  t,
+  onOpen,
+  secondary = false
+}: {
+  title: string;
+  contests: Contest[];
+  now: number;
+  siteTimezone: string;
+  t: (key: string, vars?: Record<string, string | number>) => string;
+  onOpen: (contest: Contest) => void;
+  secondary?: boolean;
+}) {
+  return (
+    <section className={secondary ? "player-list-section is-secondary" : "player-list-section"}>
+      <h3>{title}</h3>
+      <div className="table-wrap">
+        <table className="player-table">
+          <thead>
+            <tr>
+              <th>{t("table.contest")}</th>
+              <th>{t("table.status")}</th>
+              <th>{t("table.participation")}</th>
+              <th>{t("table.starts")}</th>
+              <th>{t("player.remaining")}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {contests.map((item) => (
+              <tr key={item.id} className={secondary ? "secondary" : undefined}>
+                <td className="player-name">{item.title}</td>
+                <td><span className="pill">{t(`status.${item.status}`)}</span></td>
+                <td>{t(`common.${item.participation_mode}`)}</td>
+                <td className="player-dates">{formatShortRange(item.starts_at, item.ends_at, siteTimezone)}</td>
+                <td>{remainingLabel(item, now, t)}</td>
+                <td>
+                  <button type="button" onClick={() => onOpen(item)}>{t("player.open")}</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function PlayerSubmissionDetail({
+  detail,
+  loading,
+  error,
+  selected
+}: {
+  detail: SubmissionDetail | null;
+  loading: boolean;
+  error: string;
+  selected: boolean;
+}) {
+  const { t } = useI18n();
+  if (loading) return <p className="muted">{t("common.loading")}</p>;
+  if (error) return <p className="error">{error}</p>;
+  if (!selected) return <p className="muted">{t("player.selectSubmission")}</p>;
+  if (!detail) return <p className="muted">{t("player.selectSubmission")}</p>;
+  return (
+    <div className="player-source">
+      <h4>{t("submission.source")} #{detail.id}</h4>
+      {detail.compile_output ? (
+        <>
+          <h5>{t("submission.compileOutput")}</h5>
+          <pre className="output">{detail.compile_output}</pre>
+        </>
+      ) : null}
+      <pre className="source">{detail.source_code}</pre>
+      <h5>{t("submission.testResults")}</h5>
+      {detail.results.length ? (
+        <div className="table-wrap">
+          <table className="player-table">
+            <thead>
+              <tr>
+                <th>{t("table.test")}</th>
+                <th>{t("table.verdict")}</th>
+                <th>{t("table.time")}</th>
+                <th>{t("common.outputError")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.results.map((result, index) => (
+                <tr key={result.id}>
+                  <td>
+                    #{index + 1}
+                    <span className="muted"> {result.is_sample ? t("player.sampleTest") : t("player.hiddenTest")}</span>
+                  </td>
+                  <td><span className={verdictClass(result.verdict)}>{t(`verdict.${result.verdict}`)}</span></td>
+                  <td>{result.time_ms} ms</td>
+                  <td>{result.is_sample && (result.error || result.output) ? <pre>{result.error || result.output}</pre> : "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted">{t("player.noResultsYet")}</p>
+      )}
+    </div>
   );
 }
 
@@ -367,14 +581,14 @@ function ScoreTable({
   const { t } = useI18n();
   if (visibility === "hidden") return <p className="muted">{t("scoreboard.hiddenText")}</p>;
   return (
-    <article className="player-card">
+    <article className="player-panel">
       <div className="player-card-head">
         <h3>{t("title.scoreboard")}</h3>
         {frozen && <span className="pill warn">{t("scoreboard.frozenBadge")}</span>}
       </div>
       {rows.length ? (
         <div className="table-wrap">
-          <table>
+          <table className="player-table">
             <thead>
               <tr>
                 <th>{contest.participation_mode === "team" ? t("table.team") : t("table.user")}</th>
@@ -400,6 +614,73 @@ function ScoreTable({
   );
 }
 
+function splitContests(contests: Contest[], now: number) {
+  const currentContests: Contest[] = [];
+  const finishedContests: Contest[] = [];
+  for (const contest of contests) {
+    if (isFinishedContest(contest, now)) finishedContests.push(contest);
+    else currentContests.push(contest);
+  }
+  return { currentContests, finishedContests };
+}
+
+function isFinishedContest(contest: Contest, now: number) {
+  if (contest.status === "finished" || contest.status === "archived") return true;
+  const endsAt = parseApiDate(contest.ends_at).getTime();
+  return Number.isFinite(endsAt) && now > endsAt;
+}
+
+function isOutsideWindow(contest: Contest, now: number) {
+  const startsAt = parseApiDate(contest.starts_at).getTime();
+  const endsAt = parseApiDate(contest.ends_at).getTime();
+  return !Number.isFinite(startsAt) || !Number.isFinite(endsAt) || now < startsAt || now > endsAt;
+}
+
+function remainingLabel(contest: Contest, now: number, t: (key: string, vars?: Record<string, string | number>) => string) {
+  const startsAt = parseApiDate(contest.starts_at).getTime();
+  const endsAt = parseApiDate(contest.ends_at).getTime();
+  if (now < startsAt) return t("overview.untilStart", { time: formatDuration(startsAt - now, t) });
+  if (now >= endsAt || contest.status === "finished" || contest.status === "archived") return t("overview.ended");
+  return formatDuration(endsAt - now, t);
+}
+
+function contestClock(contest: Contest, windowState: ParticipantContest | null, now: number, t: (key: string, vars?: Record<string, string | number>) => string) {
+  const startsAt = parseApiDate(contest.starts_at).getTime();
+  const endsAt = parseApiDate(contest.ends_at).getTime();
+  const deadline = windowState?.deadline_at ? parseApiDate(windowState.deadline_at).getTime() : NaN;
+  if (now < startsAt) return formatRemainingClock(startsAt - now, t);
+  if (Number.isFinite(deadline) && now < deadline) return formatRemainingClock(deadline - now, t);
+  if (now < endsAt && contest.status !== "finished") return formatRemainingClock(endsAt - now, t);
+  return t("overview.ended");
+}
+
+function formatDuration(ms: number, t: (key: string, vars?: Record<string, string | number>) => string) {
+  const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return t("duration.daysHours", { days, hours });
+  if (hours > 0) return t("duration.hoursMinutes", { hours, minutes });
+  return t("duration.minutes", { minutes });
+}
+
+function formatRemainingClock(ms: number, t: (key: string, vars?: Record<string, string | number>) => string) {
+  if (ms >= 36 * 3600 * 1000) return formatDuration(ms, t);
+  return formatClock(ms);
+}
+
+function formatClock(ms: number) {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+function formatShortRange(startsAt: string, endsAt: string, siteTimezone: string) {
+  return `${formatDate(startsAt, siteTimezone)} – ${formatDate(endsAt, siteTimezone)}`;
+}
+
 function buildProgress(tasks: Task[], submissions: Submission[]) {
   const ids = new Set(tasks.map((task) => task.id));
   const progress: Record<number, { bestScore: number; attempts: number; solved: boolean }> = {};
@@ -415,42 +696,5 @@ function buildProgress(tasks: Task[], submissions: Submission[]) {
 }
 
 function problemLetter(index: number) {
-  return index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
-}
-
-function isOutsideWindow(contest: Contest, now: number) {
-  const startsAt = parseApiDate(contest.starts_at).getTime();
-  const endsAt = parseApiDate(contest.ends_at).getTime();
-  return !Number.isFinite(startsAt) || !Number.isFinite(endsAt) || now < startsAt || now > endsAt;
-}
-
-function excerpt(value: string) {
-  const text = value.replace(/[#*`]/g, "").replace(/\s+/g, " ").trim();
-  return text.length > 140 ? `${text.slice(0, 137)}...` : text;
-}
-
-function remainingLabel(contest: Contest, now: number, t: (key: string, vars?: Record<string, string | number>) => string) {
-  const startsAt = parseApiDate(contest.starts_at).getTime();
-  const endsAt = parseApiDate(contest.ends_at).getTime();
-  if (now < startsAt) return t("overview.untilStart", { time: formatDuration(startsAt - now, t) });
-  if (now >= endsAt || contest.status === "finished") return t("overview.ended");
-  return formatDuration(endsAt - now, t);
-}
-
-function formatDuration(ms: number, t: (key: string, vars?: Record<string, string | number>) => string) {
-  const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  if (days > 0) return t("duration.daysHours", { days, hours });
-  if (hours > 0) return t("duration.hoursMinutes", { hours, minutes });
-  return t("duration.minutes", { minutes });
-}
-
-function formatClock(ms: number) {
-  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
+  return String.fromCharCode(65 + (index % 26));
 }

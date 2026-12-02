@@ -6,6 +6,7 @@ COPY package.json ./
 RUN bun install
 
 COPY index.html vite.config.ts tsconfig.json ./
+COPY public ./public
 COPY src ./src
 
 EXPOSE 5173

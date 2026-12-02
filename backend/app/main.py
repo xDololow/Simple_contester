@@ -30,6 +30,7 @@ from .auth import (
 )
 from .config import settings
 from .database import SessionLocal, engine, get_db
+from .media import router as media_router
 from .models import (
     Contest,
     Clarification,
@@ -92,9 +93,11 @@ from .schemas import (
     PasswordChangeIn,
     ScoreboardCell,
     ScoreboardRow,
+    ParticipantTestResultOut,
     SubmissionAdminDetailOut,
     SubmissionCreate,
     SubmissionOut,
+    SubmissionOwnerDetailOut,
     TaskCreate,
     TaskDetailOut,
     TaskOut,
@@ -137,6 +140,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(media_router)
 
 
 def now_utc() -> datetime:
@@ -3239,9 +3243,17 @@ def list_submissions(
     return list(db.scalars(stmt))
 
 
-@app.get("/api/submissions/{submission_id}", response_model=SubmissionOut)
-def get_submission(submission_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Submission:
-    submission = db.get(Submission, submission_id)
+def load_accessible_submission(
+    submission_id: int,
+    db: Session,
+    user: User,
+    *,
+    with_results: bool = False,
+) -> Submission:
+    stmt = select(Submission).where(Submission.id == submission_id)
+    if with_results:
+        stmt = stmt.options(selectinload(Submission.results))
+    submission = db.scalar(stmt)
     if submission is None:
         raise HTTPException(status_code=404, detail="Submission not found")
     contest = get_contest_or_404(db, submission.contest_id)
@@ -3253,6 +3265,44 @@ def get_submission(submission_id: int, db: Session = Depends(get_db), user: User
         if submission.user_id != user.id and (submission.team_id is None or submission.team_id not in team_ids):
             raise HTTPException(status_code=403, detail="Submission is not available")
     return submission
+
+
+@app.get("/api/submissions/{submission_id}", response_model=SubmissionOut)
+def get_submission(submission_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Submission:
+    return load_accessible_submission(submission_id, db, user)
+
+
+@app.get("/api/submissions/{submission_id}/detail", response_model=SubmissionOwnerDetailOut)
+def get_submission_owner_detail(
+    submission_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SubmissionOwnerDetailOut:
+    submission = load_accessible_submission(submission_id, db, user, with_results=True)
+    test_ids = [result.task_test_id for result in submission.results]
+    tests_by_id: dict[int, TaskTest] = {}
+    if test_ids:
+        tests_by_id = {
+            test.id: test
+            for test in db.scalars(select(TaskTest).where(TaskTest.id.in_(test_ids)))
+        }
+    results: list[ParticipantTestResultOut] = []
+    for result in submission.results:
+        is_sample = bool(tests_by_id.get(result.task_test_id) and tests_by_id[result.task_test_id].is_sample)
+        results.append(
+            ParticipantTestResultOut(
+                id=result.id,
+                task_test_id=result.task_test_id,
+                is_sample=is_sample,
+                verdict=result.verdict,
+                time_ms=result.time_ms,
+                output=result.output if is_sample else "",
+                error=result.error if is_sample else "",
+            )
+        )
+    return SubmissionOwnerDetailOut.model_validate(submission, from_attributes=True).model_copy(
+        update={"source_code": submission.source_code, "results": results}
+    )
 
 
 @app.get("/api/admin/submissions/{submission_id}", response_model=SubmissionAdminDetailOut)

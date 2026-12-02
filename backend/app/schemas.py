@@ -533,6 +533,21 @@ class SubmissionAdminDetailOut(SubmissionOut):
     results: list[TestResultOut] = Field(default_factory=list)
 
 
+class ParticipantTestResultOut(ApiModel):
+    id: int
+    task_test_id: int
+    is_sample: bool = False
+    verdict: SubmissionVerdict
+    time_ms: int
+    output: str = ""
+    error: str = ""
+
+
+class SubmissionOwnerDetailOut(SubmissionOut):
+    source_code: str
+    results: list[ParticipantTestResultOut] = Field(default_factory=list)
+
+
 class ScoreboardCell(ApiModel):
     task_id: int
     attempts: int

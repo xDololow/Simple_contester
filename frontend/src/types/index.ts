@@ -167,8 +167,9 @@ export type Submission = {
 
 export type TestResult = {
   id: number;
-  submission_id: number;
+  submission_id?: number;
   task_test_id: number;
+  is_sample?: boolean;
   verdict: string;
   time_ms: number;
   output: string;
@@ -177,7 +178,7 @@ export type TestResult = {
 
 export type SubmissionDetail = Submission & {
   source_code: string;
-  judger_id: string | null;
+  judger_id?: string | null;
   results: TestResult[];
 };
 
