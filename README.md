@@ -231,6 +231,9 @@ docker compose ps
 # Follow logs for API and workers.
 docker compose logs -f backend judger
 
+# Check every submission language inside the judger and write language-check.txt.
+bash scripts/check_languages.sh
+
 # Stop containers, keep database volume.
 docker compose down
 

@@ -183,6 +183,16 @@ server {
 
 `proxy_buffering off` нужен для быстрых live-обновлений через Server-Sent Events.
 
+## Проверка языков
+
+На сервере, из корня репозитория:
+
+```bash
+bash scripts/check_languages.sh
+```
+
+Скрипт запускает все языки внутри judger и пишет `language-check.txt`. Если Java, Node или Free Pascal падают с `EAGAIN`, `pthread_create` или `ppcx64 can't be executed`, а raw-запуск при этом успешен, это лимит процессов пользователя, а не отсутствие компилятора.
+
 ## Judger
 
 По умолчанию стартует один `judger` в subprocess-режиме:
