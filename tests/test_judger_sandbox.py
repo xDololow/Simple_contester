@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -115,43 +117,60 @@ def test_memory_limit_is_reported() -> None:
     assert result.verdict == VERDICT_MEMORY_LIMIT
 
 
-def test_process_limit_blocks_small_fork_bomb(monkeypatch: pytest.MonkeyPatch) -> None:
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        pytest.skip("RLIMIT_NPROC is not reliably enforced for root")
-    if not hasattr(os, "fork"):
-        pytest.skip("fork is not available on this platform")
+def test_subprocess_sandbox_does_not_install_nproc_rlimit(monkeypatch: pytest.MonkeyPatch) -> None:
+    if not hasattr(resource, "RLIMIT_NPROC"):
+        pytest.skip("RLIMIT_NPROC is not available")
 
-    monkeypatch.setattr(runners, "PROCESS_LIMIT", 8)
+    parent_limit = resource.getrlimit(resource.RLIMIT_NPROC)[0]
+    monkeypatch.setattr(runners, "PROCESS_LIMIT", 7 if parent_limit != 7 else 9)
     result = run_python_source(
-        """
-import os
-import time
-
-children = []
-for _ in range(64):
-    try:
-        pid = os.fork()
-    except OSError:
-        print("blocked")
-        break
-    if pid == 0:
-        time.sleep(0.5)
-        os._exit(0)
-    children.append(pid)
-else:
-    print("not blocked")
-
-for pid in children:
-    try:
-        os.waitpid(pid, 0)
-    except ChildProcessError:
-        pass
-""",
+        "import resource\nprint(resource.getrlimit(resource.RLIMIT_NPROC)[0])\n",
         Limits(time_limit_ms=2000, memory_limit_mb=128),
     )
 
-    assert result.verdict == VERDICT_ACCEPTED
-    assert "blocked" in result.stdout
+    assert result.verdict == VERDICT_ACCEPTED, result.stderr
+    assert int(result.stdout.strip()) == parent_limit
+
+
+def test_compile_limits_do_not_install_nproc_rlimit() -> None:
+    if not hasattr(resource, "RLIMIT_NPROC"):
+        pytest.skip("RLIMIT_NPROC is not available")
+
+    code = f"""
+import resource
+import sys
+sys.path.insert(0, {str(JUDGER_PATH)!r})
+import runners
+from runners import Limits
+before = resource.getrlimit(resource.RLIMIT_NPROC)
+runners.PROCESS_LIMIT = 8
+runners.COMPILE_PROCESS_LIMIT = 8
+runners.apply_compile_resource_limits()
+runners.apply_resource_limits(Limits(time_limit_ms=2000, memory_limit_mb=256), None)
+after = resource.getrlimit(resource.RLIMIT_NPROC)
+print(before[0], after[0])
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    before, after = completed.stdout.split()
+    assert before == after
+
+
+def test_thread_creation_failure_is_not_reported_as_memory_limit() -> None:
+    verdict = runners.classify_failure(
+        -signal.SIGABRT,
+        "",
+        "Assertion failed: (0) == (uv_thread_create(t.get(), start_thread, this))",
+    )
+
+    assert verdict == VERDICT_RUNTIME_ERROR
 
 
 def test_docker_command_builder_applies_hard_sandbox_flags() -> None:

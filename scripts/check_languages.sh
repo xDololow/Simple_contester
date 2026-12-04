@@ -1,14 +1,14 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Check every submission language inside the judger and write a text report.
 #
 # Usage, from the repository root on the server:
-#   bash scripts/check_languages.sh
-#   bash scripts/check_languages.sh /tmp/language-check.txt
-set -euo pipefail
+#   sh scripts/check_languages.sh
+#   sh scripts/check_languages.sh /tmp/language-check.txt
+set -eu
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT="${1:-$ROOT_DIR/language-check.txt}"
-SCRIPT="$ROOT_DIR/scripts/check_languages.py"
+ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+OUTPUT=${1:-$ROOT_DIR/language-check.txt}
+SCRIPT=$ROOT_DIR/scripts/check_languages.py
 
 if [ -f /judger/runners.py ]; then
   export JUDGER_PATH="${JUDGER_PATH:-/judger}"

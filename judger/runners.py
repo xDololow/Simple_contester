@@ -25,6 +25,11 @@ VERDICT_INTERNAL_ERROR = "internal_error"
 COMPILE_TIMEOUT_SECONDS = int(os.getenv("COMPILE_TIMEOUT_SECONDS", "20"))
 OUTPUT_LIMIT_BYTES = int(os.getenv("OUTPUT_LIMIT_BYTES", str(1024 * 1024)))
 OUTPUT_TRUNCATION_MESSAGE = "\n[judger] output limit exceeded\n"
+# Docker sandbox mode passes these to --pids-limit. Subprocess mode must not
+# apply them with RLIMIT_NPROC: on Linux that limit counts every thread of the
+# real uid, including host tasks outside this container. A fixed cap of 256 is
+# already exhausted when Docker maps the judger uid onto a busy host user, and
+# Java, Node, gcc, Go, Mono, and Free Pascal then fail with EAGAIN.
 PROCESS_LIMIT = int(os.getenv("PROCESS_LIMIT", "256"))
 FILE_SIZE_LIMIT_BYTES = int(os.getenv("FILE_SIZE_LIMIT_BYTES", str(16 * 1024 * 1024)))
 COMPILE_MEMORY_LIMIT_MB = int(os.getenv("COMPILE_MEMORY_LIMIT_MB", "4096"))
@@ -428,8 +433,7 @@ def apply_resource_limits(limits: Limits, address_space_limit_bytes: int | None)
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_SIZE_LIMIT_BYTES, FILE_SIZE_LIMIT_BYTES))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    if hasattr(resource, "RLIMIT_NPROC"):
-        resource.setrlimit(resource.RLIMIT_NPROC, (PROCESS_LIMIT, PROCESS_LIMIT))
+    apply_nproc_rlimit(PROCESS_LIMIT)
 
 
 def apply_compile_resource_limits() -> None:
@@ -439,8 +443,22 @@ def apply_compile_resource_limits() -> None:
     resource.setrlimit(resource.RLIMIT_FSIZE, (COMPILE_FILE_SIZE_LIMIT_BYTES, COMPILE_FILE_SIZE_LIMIT_BYTES))
     resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    if hasattr(resource, "RLIMIT_NPROC"):
-        resource.setrlimit(resource.RLIMIT_NPROC, (COMPILE_PROCESS_LIMIT, COMPILE_PROCESS_LIMIT))
+    apply_nproc_rlimit(COMPILE_PROCESS_LIMIT)
+
+
+def apply_nproc_rlimit(allowance: int) -> None:
+    """Leave RLIMIT_NPROC unchanged.
+
+    allowance is PROCESS_LIMIT or COMPILE_PROCESS_LIMIT. Docker sandbox mode
+    still uses that value as --pids-limit. Installing it here is wrong: Linux
+    counts RLIMIT_NPROC against every thread of the real uid, including tasks
+    this container's PID namespace cannot see. When Docker maps the judger user
+    onto a busy host user, a fixed cap is already used up and compilers fail
+    with EAGAIN before they start. Subprocess mode is capped by the container
+    pids limit instead.
+    """
+
+    del allowance
 
 
 def isolated_env(workdir: Path) -> dict[str, str]:
@@ -465,9 +483,22 @@ def env_for_workdir(env: dict[str, str], workdir: Path) -> dict[str, str]:
 def classify_failure(returncode: int, stdout: str, stderr: str) -> str:
     if returncode in {-signal.SIGXCPU, -signal.SIGALRM}:
         return VERDICT_TIME_LIMIT
+    combined = f"{stdout}\n{stderr}".lower()
+    # pthread_create / posix_spawn EAGAIN exits via SIGABRT on Node and Mono.
+    # That is a process-limit failure, not an out-of-memory kill.
+    thread_markers = (
+        "eagain",
+        "pthread_create",
+        "uv_thread_create",
+        "resource temporarily unavailable",
+        "cannot create vm thread",
+        "failed to create new os thread",
+        "ppcx64 can't be executed",
+    )
+    if any(marker in combined for marker in thread_markers):
+        return VERDICT_RUNTIME_ERROR
     if returncode in {-signal.SIGKILL, -signal.SIGSEGV, -signal.SIGABRT, -signal.SIGBUS}:
         return VERDICT_MEMORY_LIMIT
-    combined = f"{stdout}\n{stderr}".lower()
     memory_markers = (
         "memoryerror",
         "outofmemoryerror",

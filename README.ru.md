@@ -188,10 +188,10 @@ server {
 На сервере, из корня репозитория:
 
 ```bash
-bash scripts/check_languages.sh
+sh scripts/check_languages.sh
 ```
 
-Скрипт запускает все языки внутри judger и пишет `language-check.txt`. Если Java, Node или Free Pascal падают с `EAGAIN`, `pthread_create` или `ppcx64 can't be executed`, а raw-запуск при этом успешен, это лимит процессов пользователя, а не отсутствие компилятора.
+Скрипт запускает все языки внутри judger и пишет `language-check.txt`. Ошибки `EAGAIN`, `pthread_create` и `ppcx64 can't be executed` означают, что judger поставил общий для uid лимит процессов, а не что компилятор отсутствует. Обновите код и пересоберите образ: subprocess-режим больше не ставит `RLIMIT_NPROC`.
 
 ## Judger
 

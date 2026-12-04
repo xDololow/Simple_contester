@@ -232,7 +232,7 @@ docker compose ps
 docker compose logs -f backend judger
 
 # Check every submission language inside the judger and write language-check.txt.
-bash scripts/check_languages.sh
+sh scripts/check_languages.sh
 
 # Stop containers, keep database volume.
 docker compose down
@@ -408,11 +408,11 @@ Compose reads `.env` automatically. Start from `.env.example`; the defaults keep
 | `SUBMISSION_MAX_ATTEMPTS` | `3` | Maximum claim attempts before an expired running submission is marked Internal Error. |
 | `STOP_ON_FIRST_FAILED_TEST` | `1` | Set to `0` to run all tests after a failed test. |
 | `OUTPUT_LIMIT_BYTES` | `1048576` | Maximum combined stdout/stderr captured from a compile or run before the process is killed and reported as a runtime error. |
-| `PROCESS_LIMIT` | `256` | Per-run process limit applied with `RLIMIT_NPROC` where the host kernel enforces it. |
+| `PROCESS_LIMIT` | `256` | Per-run process cap. Docker sandbox mode passes it as `--pids-limit`. Subprocess mode does not apply it with `RLIMIT_NPROC`, because that limit counts every thread of the host user the container uid maps to. Compose caps subprocess mode with `pids_limit`. |
 | `FILE_SIZE_LIMIT_BYTES` | `16777216` | Maximum file size a submitted program can create in subprocess mode. |
 | `COMPILE_TIMEOUT_SECONDS` | `20` | Compiler wall-clock timeout. |
 | `COMPILE_MEMORY_LIMIT_MB` | `4096` | Compiler address-space limit. |
-| `COMPILE_PROCESS_LIMIT` | `256` | Compiler process limit. |
+| `COMPILE_PROCESS_LIMIT` | `256` | Compiler process cap for Docker sandbox `--pids-limit`. Not applied with `RLIMIT_NPROC`. See `PROCESS_LIMIT`. |
 | `COMPILE_FILE_SIZE_LIMIT_BYTES` | `268435456` | Maximum compiler output/artifact file size. |
 | `BACKUP_DIR` | `backups` | Directory where `scripts/backup.sh` writes SQL dumps. |
 | `MARIADB_SERVICE` | `mariadb` | Compose service name used by backup/restore scripts. |
@@ -677,13 +677,18 @@ Subprocess-mode submissions are run with:
 
 - wall-clock and CPU time limits;
 - address-space limits where compatible with the runtime;
-- process, open-file, core-dump, and file-size limits;
+- open-file, core-dump, and file-size limits;
 - bounded stdout/stderr capture with truncation handling;
 - `HOME` and `TMPDIR` pointed at the per-run temp directory.
 
-The Docker Compose `judger` service also runs as a non-root user with a
-read-only root filesystem, writable `/tmp` tmpfs, dropped Linux capabilities,
-`no-new-privileges`, and a container-level `pids_limit`.
+The Docker Compose `judger` service also runs as non-root uid 10001, so it does
+not share the host login user's process accounting. It has a read-only root
+filesystem, writable `/tmp` tmpfs, dropped Linux capabilities,
+`no-new-privileges`, and a container-level `pids_limit`. That `pids_limit` is
+the subprocess-mode process cap. `RLIMIT_NPROC` is not set: on Linux it counts
+every thread of the real uid, including host processes outside the container, so
+a fixed cap makes Java, Node, gcc, Go, Mono, and Free Pascal fail with `EAGAIN`
+on a normal Ubuntu login while the same image works for a quiet WSL user.
 
 ### Hard Docker Sandbox Mode
 
@@ -723,7 +728,7 @@ Important caveats:
 - Subprocess mode does not provide a reliable per-submission network namespace. The judger needs database network access, so untrusted code can still attempt outbound connections from inside the judger container.
 - Mounting `/var/run/docker.sock` gives the judger service powerful control over the host Docker daemon. Treat `judger-docker-sandbox` as privileged infrastructure, run it only on dedicated judging hosts, and do not expose it to tenant-controlled code or APIs.
 - Docker sandbox mode is a practical hardening layer, not a complete hostile-code boundary. Strong multi-tenant production deployments should still consider dedicated hosts, VMs, or microVMs, strict image provenance, cgroup/runtime monitoring, and regular kernel/runtime patching.
-- `RLIMIT_NPROC` is kernel/user dependent and is not reliably enforced for root; the Docker image runs as the non-root `judge` user to make it effective.
+- Subprocess mode does not set `RLIMIT_NPROC`. That limit is per user id, not per submission, and it is not reliably enforced for root. Docker sandbox mode limits processes with `--pids-limit`.
 - Language runtimes such as JVM, Node.js, Go, and Mono manage memory internally, so memory verdicts are best-effort and may appear as runtime errors for some failure modes.
 - Docker memory kills may be reported as memory or runtime errors depending on how the runtime exits.
 

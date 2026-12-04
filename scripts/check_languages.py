@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Compile and run every supported language, then write a text report.
 
-The report compares a raw compiler run with the same run under the judger
-resource limits. Java, Node, and Free Pascal failures that mention EAGAIN,
-pthread_create, uv_thread_create, or "ppcx64 can't be executed" usually mean
-the process/thread limit is too low for that host, not that the compiler is
-missing. That limit is per user id, so it can fail on Ubuntu while WSL works.
+Java, Node, gcc, Go, Mono, and Free Pascal failures that mention EAGAIN,
+pthread_create, uv_thread_create, or "ppcx64 can't be executed" mean the judger
+installed RLIMIT_NPROC. On Linux that limit counts every thread of the real
+uid, including host processes when Docker maps the container user onto a busy
+host account. It can fail on Ubuntu while a quiet WSL user works. Subprocess
+mode no longer sets that limit; rebuild the judger image after updating.
 
 From the repository root, on the server that runs the judger:
 
-    bash scripts/check_languages.sh
+    sh scripts/check_languages.sh
 
 Directly, when this file can import the judger runners:
 
@@ -330,12 +331,16 @@ def hint_for(text: str) -> str | None:
     markers = ("eagain", "pthread_create", "uv_thread_create", "ppcx64", "cannot create vm thread", "out of system resources")
     if any(marker in lowered for marker in markers):
         return (
-            "This looks like a process/thread limit, not a missing compiler. "
-            "The judger sets RLIMIT_NPROC from PROCESS_LIMIT and COMPILE_PROCESS_LIMIT. "
-            "On Linux that limit counts threads and every process of the same user id, "
-            "including processes outside this container when Docker maps the judger user "
-            "onto a busy host user. WSL often does not show the same failure. "
-            "Compare the raw and judger-limit sections: raw PASS plus judger FAIL confirms it."
+            "This is a process/thread limit, not a missing compiler. "
+            "Linux RLIMIT_NPROC counts every thread of this uid, including host "
+            "processes when Docker maps the container user onto a host user. "
+            "The parent limit above is unlimited and the container pids cgroup is "
+            "almost empty, so the cap was installed for the submission. "
+            "Rebuild and restart the judger after updating: subprocess mode no "
+            "longer sets RLIMIT_NPROC. On an older image, set PROCESS_LIMIT and "
+            "COMPILE_PROCESS_LIMIT above the host user's thread count (for example "
+            "100000) and recreate the judger container. A quiet WSL user often "
+            "stays under 256 threads, which is why the same image works there."
         )
     return None
 
