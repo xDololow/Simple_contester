@@ -12,7 +12,7 @@ export function Login({
   setError: (value: string) => void;
 }) {
   const { t } = useI18n();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
 
   async function submit(event: React.FormEvent) {
