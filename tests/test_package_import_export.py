@@ -290,3 +290,31 @@ def test_task_package_import_rejects_unsupported_format_version(client: Any, adm
 
     assert response.status_code == 400
     assert "Unsupported package format_version" in response.text
+
+
+def test_contest_package_export_allows_non_ascii_title(client: Any, admin_headers: dict[str, str]) -> None:
+    now = datetime.utcnow()
+    created = client.post(
+        "/api/contests",
+        headers=admin_headers,
+        json={
+            "title": "Олимпиада по информатике",
+            "description": "",
+            "status": "draft",
+            "is_public": False,
+            "time_mode": "fixed",
+            "starts_at": now.isoformat(),
+            "ends_at": (now + timedelta(hours=2)).isoformat(),
+        },
+    )
+    assert created.status_code == 200, created.text
+
+    exported = client.get(f"/api/contests/{created.json()['id']}/package", headers=admin_headers)
+
+    assert exported.status_code == 200, exported.text
+    disposition = exported.headers["content-disposition"]
+    disposition.encode("latin-1")
+    assert 'filename="contest-' in disposition
+    assert "olimpiada_po_informatike.zip" in disposition
+    assert "filename*=UTF-8''" in disposition
+    assert "%D0%9E%D0%BB%D0%B8%D0%BC%D0%BF%D0%B8%D0%B0%D0%B4%D0%B0" in disposition

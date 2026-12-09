@@ -2533,6 +2533,21 @@ function TestArchiveReportView({ report }: { report: TestArchiveImportReport }) 
   );
 }
 
+function filenameFromDisposition(disposition: string): string {
+  const encoded = /filename\*=(?:UTF-8|utf-8)''([^;]+)/.exec(disposition);
+  if (encoded?.[1]) {
+    try {
+      const decoded = decodeURIComponent(encoded[1].trim());
+      if (decoded) return decoded;
+    } catch {
+      // Use the ASCII filename below.
+    }
+  }
+  const plain = /filename="([^"]+)"/.exec(disposition);
+  return plain?.[1] || "package.zip";
+}
+
+
 function PackagesAdmin({ api, token, onChanged }: { api: ApiClient; token: string; onChanged: () => void }) {
   const { t } = useI18n();
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -2562,9 +2577,7 @@ function PackagesAdmin({ api, token, onChanged }: { api: ApiClient; token: strin
         throw new Error(body.detail || t("package.exportFailed"));
       }
       const blob = await response.blob();
-      const disposition = response.headers.get("Content-Disposition") || "";
-      const match = /filename="([^"]+)"/.exec(disposition);
-      const filename = match?.[1] || "package.zip";
+      const filename = filenameFromDisposition(response.headers.get("Content-Disposition") || "");
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

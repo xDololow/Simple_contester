@@ -7,6 +7,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -139,6 +140,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 app.include_router(media_router)
 
@@ -1879,10 +1881,68 @@ def safe_package_member_name(name: str) -> str | None:
     return path.as_posix()
 
 
+_FILENAME_TRANSLIT = str.maketrans(
+    {
+        "а": "a",
+        "б": "b",
+        "в": "v",
+        "г": "g",
+        "д": "d",
+        "е": "e",
+        "ё": "yo",
+        "ж": "zh",
+        "з": "z",
+        "и": "i",
+        "й": "y",
+        "к": "k",
+        "л": "l",
+        "м": "m",
+        "н": "n",
+        "о": "o",
+        "п": "p",
+        "р": "r",
+        "с": "s",
+        "т": "t",
+        "у": "u",
+        "ф": "f",
+        "х": "h",
+        "ц": "ts",
+        "ч": "ch",
+        "ш": "sh",
+        "щ": "sch",
+        "ъ": "",
+        "ы": "y",
+        "ь": "",
+        "э": "e",
+        "ю": "yu",
+        "я": "ya",
+        "і": "i",
+        "ї": "yi",
+        "є": "ye",
+        "ґ": "g",
+    }
+)
+
+
 def slug_filename(value: str, fallback: str = "package") -> str:
-    safe = "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in value.strip().lower())
+    # HTTP headers are latin-1. isalnum() is true for Cyrillic, so a title like
+    # "Олимпиада" used to crash the download with UnicodeEncodeError.
+    transliterated = value.strip().lower().translate(_FILENAME_TRANSLIT)
+    safe = "".join(
+        char if char.isascii() and (char.isalnum() or char in {"-", "_"}) else "_"
+        for char in transliterated
+    )
     safe = "_".join(part for part in safe.split("_") if part)
-    return safe or fallback
+    return (safe[:80] or fallback)
+
+
+def package_content_disposition(kind: str, item_id: int, title: str) -> str:
+    ascii_name = f"{kind}-{item_id}-{slug_filename(title, kind)}.zip"
+    visible = "".join(char if char not in '\\/"\r\n;' else "_" for char in title.strip())
+    visible = " ".join(visible.split()) or kind
+    display_name = f"{kind}-{item_id}-{visible[:120]}.zip"
+    encoded = quote(display_name, safe="")
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded}"
 
 
 def read_package_zip(content: bytes) -> dict[str, bytes]:
@@ -2577,11 +2637,10 @@ def export_contest_package(contest_id: int, _: User = Depends(require_admin), db
     if contest is None:
         raise HTTPException(status_code=404, detail="Contest not found")
     data = create_contest_package_zip(contest)
-    filename = f"contest-{contest.id}-{slug_filename(contest.title, 'contest')}.zip"
     return Response(
         content=data,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": package_content_disposition("contest", contest.id, contest.title)},
     )
 
 
@@ -3182,11 +3241,10 @@ def delete_task(task_id: int, _: User = Depends(require_admin), db: Session = De
 def export_task_package(task_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> Response:
     task = get_task_or_404(db, task_id)
     data = create_task_package_zip(task)
-    filename = f"task-{task.id}-{slug_filename(task.title, 'task')}.zip"
     return Response(
         content=data,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": package_content_disposition("task", task.id, task.title)},
     )
 
 
