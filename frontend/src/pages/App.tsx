@@ -5,6 +5,7 @@ import { FlashMessage, LanguageSwitcher } from "../components/shared";
 import { useI18n } from "../i18n";
 import type { ApiClient, AppConfig, Flash, User } from "../types";
 import { DEFAULT_SITE_TIMEZONE, browserTimeZone, emptyFlash, errorText } from "../utils/format";
+import { startServerClock } from "../utils/serverClock";
 import { Login } from "./Login";
 import { ParticipantHome } from "./participant/ParticipantHome";
 import { Workspace } from "./Workspace";
@@ -46,6 +47,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarHidden ? "1" : "0");
   }, [sidebarHidden]);
+
+  useEffect(() => {
+    startServerClock();
+  }, []);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/config`)

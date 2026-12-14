@@ -5,6 +5,7 @@ import { FlashMessage, Header, SubmissionDetailView } from "../../components/sha
 import { useI18n } from "../../i18n";
 import type { AdminStats, AdminUserPresence, ApiClient, Clarification, ClarificationStatus, ClarificationVisibility, Contest, ContestRegistration, ContestStatus, Flash, ImportReport, JudgerEvent, JudgerWorker, PackageImportReport, ParticipantContestTime, ParticipationMode, Role, ScoringMode, ScoreboardVisibility, Submission, SubmissionDetail, Task, TaskTest, TaskVersion, Team, TestArchiveImportReport, TimeMode, User } from "../../types";
 import { emptyFlash, errorText, formatDate, formatScore, fromLocalInputValue, toLocalInputValue, verdictClass } from "../../utils/format";
+import { serverNow } from "../../utils/serverClock";
 
 type AdminTab = "status" | "users" | "import" | "teams" | "contests" | "tasks" | "packages" | "tests" | "submissions" | "clarifications";
 const ADMIN_NAV_STORAGE_KEY = "simple-contester-admin-nav-hidden";
@@ -180,8 +181,9 @@ function durationClockToMinutes(value: string) {
 }
 
 function createEmptyContestForm(siteTimezone: string): ContestFormState {
-  const now = new Date();
-  const later = new Date(Date.now() + 3 * 60 * 60_000);
+  const nowMs = serverNow();
+  const now = new Date(nowMs);
+  const later = new Date(nowMs + 3 * 60 * 60_000);
   return {
     title: "",
     description: "",

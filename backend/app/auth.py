@@ -32,7 +32,7 @@ def create_access_token(user: User) -> str:
 
 
 def touch_last_seen(user: User, db: Session) -> None:
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     last_seen = user.last_seen_at
     if last_seen is not None:
         if last_seen.tzinfo is not None:

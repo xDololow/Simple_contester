@@ -5,6 +5,7 @@ import { FlashMessage } from "../../components/shared";
 import { translateApiError, useI18n } from "../../i18n";
 import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, ParticipantContest, ScoreboardRow, Submission, SubmissionDetail, Task, User } from "../../types";
 import { emptyFlash, errorText, formatDate, formatScore, formatScoreboardCell, parseApiDate, verdictClass } from "../../utils/format";
+import { serverNow, useServerClockReady, useServerNow } from "../../utils/serverClock";
 import { ClarificationsBox, SubmitBox, TaskStatement } from "../contest/ContestView";
 
 type PlayerView = "contests" | "problems" | "solve" | "standings" | "questions";
@@ -30,7 +31,8 @@ export function ParticipantHome({
   siteTimezone: string;
 }) {
   const { t } = useI18n();
-  const [now, setNow] = useState(() => Date.now());
+  const now = useServerNow();
+  const clockReady = useServerClockReady();
   const [contests, setContests] = useState<Contest[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [view, setView] = useState<PlayerView>("contests");
@@ -84,7 +86,7 @@ export function ParticipantHome({
     } else {
       setRegistration(null);
     }
-    if (Date.now() < parseApiDate(current.starts_at).getTime()) {
+    if (serverNow() < parseApiDate(current.starts_at).getTime()) {
       setHasAccess(true);
       setTasks([]);
       setSubmissions([]);
@@ -119,10 +121,6 @@ export function ParticipantHome({
     return () => window.clearInterval(interval);
   }, [loadContests, t]);
 
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     if (!contest) return;
@@ -140,7 +138,7 @@ export function ParticipantHome({
     return () => {
       cancelled = true;
     };
-  }, [contest, loadContest, t]);
+  }, [contest, loadContest, t, notStarted, clockReady]);
 
   useEffect(() => {
     if (!contest || !token || locked || !hasAccess || typeof EventSource === "undefined") return;
@@ -232,7 +230,9 @@ export function ParticipantHome({
   return (
     <section className="player">
       <FlashMessage flash={flash} />
-      {view === "contests" || !contest ? (
+      {!clockReady ? (
+        <p className="muted">{t("common.loading")}</p>
+      ) : view === "contests" || !contest ? (
         <>
           <div className="player-head">
             <div>

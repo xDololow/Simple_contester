@@ -150,8 +150,21 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/time")
+def server_time(response: Response) -> dict[str, object]:
+    """Authoritative server time (UTC). Public so the UI can sync before login."""
+    current = datetime.now(timezone.utc)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "server_time_ms": int(current.timestamp() * 1000),
+        "server_time": current.isoformat().replace("+00:00", "Z"),
+    }
+
+
 def now_utc() -> datetime:
-    return datetime.utcnow()
+    # Server clock only, explicit UTC. Returned naive so it compares with the
+    # naive UTC values stored in the database.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def configured_site_timezone() -> str:

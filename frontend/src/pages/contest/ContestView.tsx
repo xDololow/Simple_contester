@@ -7,6 +7,7 @@ import { FlashMessage, Header, SubmissionDetailView } from "../../components/sha
 import { translateApiError, useI18n } from "../../i18n";
 import type { ApiClient, Clarification, Contest, ContestLiveEvent, ContestRegistration, Flash, Language, ParticipantContest, ScoreboardRow, Submission, SubmissionDetail, Task, User } from "../../types";
 import { emptyFlash, errorText, formatDate, formatScore, formatScoreboardCell, parseApiDate, verdictClass } from "../../utils/format";
+import { serverNow, useServerClockReady, useServerNow } from "../../utils/serverClock";
 
 type ContestTab = "overview" | "tasks" | "submissions" | "scoreboard" | "clarifications";
 
@@ -38,7 +39,8 @@ const SUBMIT_LANGUAGE_PREFIX = "simple-contester-submit-language:v1";
 
 export function ContestView({ api, contest, me, token, siteTimezone }: { api: ApiClient; contest: Contest; me: User; token: string; siteTimezone: string }) {
   const { t } = useI18n();
-  const [now, setNow] = useState(() => Date.now());
+  const now = useServerNow();
+  const clockReady = useServerClockReady();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [scoreboard, setScoreboard] = useState<ScoreboardRow[]>([]);
@@ -46,7 +48,7 @@ export function ContestView({ api, contest, me, token, siteTimezone }: { api: Ap
     me.role !== "admin" &&
       Boolean(contest.scoreboard_freeze_at) &&
       !contest.scoreboard_unfrozen &&
-      Date.now() >= parseApiDate(contest.scoreboard_freeze_at || "").getTime()
+      serverNow() >= parseApiDate(contest.scoreboard_freeze_at || "").getTime()
   );
   const [scoreboardVisibility, setScoreboardVisibility] = useState(contest.scoreboard_visibility ?? "public");
   const [clarifications, setClarifications] = useState<Clarification[]>([]);
@@ -137,10 +139,6 @@ export function ContestView({ api, contest, me, token, siteTimezone }: { api: Ap
     setParticipantWindow(undefined);
   }, [contest.id]);
 
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), contestLocked ? 1000 : 30000);
-    return () => window.clearInterval(interval);
-  }, [contestLocked]);
 
   useEffect(() => {
     if (contestLocked && tab !== "overview") {
@@ -271,6 +269,10 @@ export function ContestView({ api, contest, me, token, siteTimezone }: { api: Ap
       .then(setDetail)
       .catch((error) => setFlash({ kind: "error", text: errorText(error) }));
   }, [api, me.role, selectedSubmissionId, submissions]);
+
+  if (!clockReady) {
+    return <div className="contest"><p className="muted">{t("common.loading")}</p></div>;
+  }
 
   return (
     <div className="contest">
